@@ -26,6 +26,8 @@ isDevDebugAvailable()  // utils/devDebug.ts
 | 设置页底部连点「构建版本」5 下 | ✅ 显示（**手动解锁**，会话级、刷新即关，正式版临时排障用） |
 | iOS 安装包：设置「关于 → 调试工具」点「打开」 | ✅ 显示（同样是会话级解锁；iOS 包不认连点手势，原因见 [`ios-package.md`](./ios-package.md#调试工具)） |
 
+本自用分支的 `.env.production` 设置了 `VITE_HIDE_BUILD_BADGE=1`，所以 Cloudflare 的正式网页和自用 Android 构建都默认隐藏角标和调试浮球。本地 `pnpm dev` 不受影响，设置页的临时排障解锁方式不变。
+
 > 分支名的来源：CI 优先读 `GITHUB_REF_NAME` / `VERCEL_GIT_COMMIT_REF` / `CF_PAGES_BRANCH` / `BRANCH`，本地退化成 `git rev-parse --abbrev-ref HEAD`，非 git 环境是 `'unknown'`（`'unknown'` 不在发布分支集合里，所以会显示）。
 
 **关键含义**：在 master 上本地想调试，跑 `VITE_SHOW_BUILD_BADGE=1 pnpm dev` 即可，不用改代码。

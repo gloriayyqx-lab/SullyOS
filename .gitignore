@@ -67,6 +67,8 @@ xiaohongshu-skills/
 # TIAO-Capacitor local Android toolchain and caches (D: only, never committed)
 .android-sdk/
 .gradle-user-home/
+/android/
+/.private-android-signing/
 
 /.cache/retained-build-assets-test/
 # Local workbenches, previews, QA and builds. Keep the shared 48-bone fitting reference.
@@ -99,3 +101,6 @@ xiaohongshu-skills/
 /art/chibi/princess-carry-2026/**/*.png
 /art/photo-mode-2026/**/*.png
 /art/toon-style-2026/**/*.png
+
+# Private Android build artifacts
+/output/private-android/

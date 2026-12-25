@@ -24,7 +24,11 @@ describe('开发角标开关', () => {
         expect(await badgeVisible('capacitor')).toBe('false');
     });
 
-    it('没有 .env 文件的模式按分支默认显示', async () => {
-        expect(await badgeVisible('production')).toBe('true');
+    it('自用正式构建隐藏开发角标和调试工具默认入口', async () => {
+        expect(await badgeVisible('production')).toBe('false');
+    });
+
+    it('本地开发模式仍按分支默认显示', async () => {
+        expect(await badgeVisible('development')).toBe('true');
     });
 });
