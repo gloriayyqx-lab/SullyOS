@@ -439,7 +439,7 @@ interface OSContextType {
   
   characters: CharacterProfile[];
   activeCharacterId: string;
-  addCharacter: () => Promise<CharacterProfile>;
+  addCharacter: (initial?: Pick<CharacterProfile, 'name' | 'systemPrompt'>) => Promise<CharacterProfile>;
   /** 返回的 promise 在写库完成后 resolve、写库失败时 reject。接住失败就自己提示；没接住时全局只弹一句「角色资料保存失败」。 */
   updateCharacter: (id: string, updates: Partial<CharacterProfile> | ((prev: CharacterProfile) => Partial<CharacterProfile>)) => Promise<void>;
   saveLive2DAction: (charId: string, assetId: string, action: CompanionCustomAction) => Promise<void>;
@@ -3740,8 +3740,8 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     localStorage.setItem('os_api_presets', JSON.stringify(normalized));
     bumpApiConfigVersion();
   };
-  const addCharacter = async () => {
-    const name = DEFAULT_CHARACTER_NAME;
+  const addCharacter = async (initial?: Pick<CharacterProfile, 'name' | 'systemPrompt'>) => {
+    const name = initial?.name || DEFAULT_CHARACTER_NAME;
     // 默认开启 emotionConfig.enabled，让"开日程 = 开情绪"这条隐含约定对新角色也成立。
     // 真正的闸门是 (isScheduleFeatureOn && emotionConfig.enabled)，schedule 没开
     // 时副 API 不会触发，所以这里默认 true 安全。
@@ -3752,16 +3752,16 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       name,
       avatar: generateAvatar(name),
       description: '',
-      systemPrompt: '',
+      systemPrompt: initial?.systemPrompt ?? '',
       memories: [],
       contextLimit: DEFAULT_MANUAL_CONTEXT_LIMIT,
       contextRangeMode: 'manual',
       contextRangePolicyVersion: CONTEXT_RANGE_POLICY_VERSION,
       emotionConfig: { enabled: true },
     };
+    await DB.saveCharacter(newChar);
     setCharacters(prev => [...prev, newChar]);
     setActiveCharacterId(newChar.id);
-    await DB.saveCharacter(newChar);
     return newChar;
   };
   const updateCharacter = (id: string, updates: Partial<CharacterProfile> | ((prev: CharacterProfile) => Partial<CharacterProfile>)): Promise<void> => {

@@ -3,6 +3,8 @@ import CharacterApiPanel from '../components/character/CharacterApiPanel';
 import CharacterSettingsSection from '../components/character/CharacterSettingsSection';
 import ProfileTextField from '../components/character/ProfileTextField';
 import CharacterStatsPanel from '../components/character/CharacterStatsPanel';
+import CharacterDocumentImportModal from '../components/character/CharacterDocumentImportModal';
+import { getCharacterDocumentFormat, type CharacterDocumentFormat } from '../utils/characterDocument';
 import { characterRemark } from '../utils/characterRemark';
 import { useLocalBackHandler } from '../hooks/useLocalBackHandler';
 import { loadCharacterContextMessages } from '../utils/chatContextRange';
@@ -179,6 +181,7 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
   }, [characters, profileCharacterId]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cardImportRef = useRef<HTMLInputElement>(null);
+  const [documentImport, setDocumentImport] = useState<{ file: File; format: CharacterDocumentFormat } | null>(null);
   
   // Race Condition Guards
   const editingIdRef = useRef<string | null>(null);
@@ -360,10 +363,15 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
 
   // 新建后直接进入这位角色的「设定」。
   const handleAddCharacter = async () => {
-      const created = await addCharacter();
-      setEditingId(created.id);
-      setDetailTab('identity');
-      setView('detail');
+      try {
+          const created = await addCharacter();
+          setEditingId(created.id);
+          setDetailTab('identity');
+          setView('detail');
+      } catch (error) {
+          console.warn('[Character] 新建角色失败', { table: 'characters', error });
+          addToast('新建角色失败，请重试', 'error');
+      }
   };
 
   const handleChange = (field: keyof CharacterProfile, value: any) => {
@@ -1188,14 +1196,21 @@ ${isInitialGeneration ? `
   const handleImportCard = async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      e.target.value = '';
+      const format = getCharacterDocumentFormat(file.name);
+      if (format) {
+          trackEvent('选择人设文档', { 格式: format });
+          setDocumentImport({ file, format });
+          return;
+      }
 
       try {
           let data: CharacterExportData;
           try {
               data = JSON.parse(await readShareText(file, 'character'));
-              if (data?.type !== 'sully_character_card') throw new Error();
-          } catch {
-              throw new Error('糯米机仅支持导入糯米机专用格式角色卡，无法导入酒馆角色卡。');
+              if (data?.type !== 'sully_character_card') throw new Error('角色卡类型不匹配');
+          } catch (error) {
+              throw new Error('不支持此角色卡，请选择糯米机 JSON / 原始 PNG 角色卡或 PDF、DOCX、TXT、Markdown 人设文档。', { cause: error });
           }
 
           // 导入侧同样剥离凭据 / 美化 / 语言 / 运行时状态：即便对方给的是旧版
@@ -1256,7 +1271,7 @@ ${isInitialGeneration ? `
           addToast(`角色 ${newChar.name} 导入成功${wbToastSuffix}`, 'success');
 
       } catch (err: any) {
-          console.error(err);
+          console.warn('[Character] 导入角色卡失败', err);
           addToast(err.message || '导入失败', 'error');
       } finally {
           if (cardImportRef.current) cardImportRef.current.value = '';
@@ -1282,7 +1297,7 @@ ${isInitialGeneration ? `
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
                             </svg>
                         </ToolButton>
-                        <ToolButton label="导入" title="导入角色卡" onClick={() => cardImportRef.current?.click()}>
+                        <ToolButton label="导入" title="导入角色卡或人设文档" onClick={() => cardImportRef.current?.click()}>
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-5 h-5">
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
                             </svg>
@@ -1290,7 +1305,7 @@ ${isInitialGeneration ? `
                         <ToolButton label="关闭" title="关闭" onClick={closeApp}>
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
                         </ToolButton>
-                        <input type="file" ref={cardImportRef} className="hidden" accept=".json,.png,application/json,image/png" onChange={handleImportCard} />
+                        <input type="file" ref={cardImportRef} className="hidden" accept=".json,.png,.pdf,.docx,.txt,.md,.markdown,application/json,image/png,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" onChange={handleImportCard} />
                    </div>
                </div>
                <div className="flex-1 overflow-y-auto px-5 pb-20 no-scrollbar flex flex-col gap-3">
@@ -2328,6 +2343,17 @@ ${isInitialGeneration ? `
                 </p>
             </div>
         </Modal>
+        {documentImport && (
+            <CharacterDocumentImportModal {...documentImport} onClose={() => setDocumentImport(null)}
+                onImport={async draft => {
+                    const created = await addCharacter(draft);
+                    setEditingId(created.id);
+                    setDetailTab('identity');
+                    setView('detail');
+                    trackEvent('导入角色卡');
+                    addToast('人设文档导入成功', 'success');
+                }} />
+        )}
         {confirmDialog}
     </div>
   );

@@ -5,6 +5,8 @@ import { openCafeDay } from './bank/cafeWeatherAndZine';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
+import { readCharacterDocument } from './characterDocument';
+import { stripSensitiveCardFields } from './characterCard';
 import { DB, openDB } from './db';
 import { saveGroupGameRecap } from './groupChat/gameRecap';
 import { importChatRecordText, readChatRecordPage } from './chatRecordManagement';
@@ -83,6 +85,20 @@ function vecValues(v: any): number[] {
 }
 
 describe('v2 真实链路：分片 → 组装 → importFullData', () => {
+    it('直接导入的 Markdown 人设随整合备份往返，角色卡分享仍携带完整核心指令', async () => {
+        const draft = await readCharacterDocument(new File(['# 核心指令\n\n- 原文保留'], '新角色.md'));
+        const char = { id: 'doc-import', ...draft, avatar: '', description: '', memories: [] };
+        await DB.saveCharacter(char);
+        const archive = new JSZip();
+        await writeV2Backup(archive, await DB.exportFullData() as any);
+        const loaded = await JSZip.loadAsync(await archive.generateAsync({ type: 'uint8array' }), { checkCRC32: true });
+        const manifest = JSON.parse(await loaded.file('manifest.json')!.async('string'));
+        await seedStore('characters', []);
+        await DB.importFullData(await assembleV2Backup(loaded, manifest) as any);
+        const restored = await DB.getCharacter(char.id);
+        expect(restored).toMatchObject(draft);
+        expect(stripSensitiveCardFields(restored!)).toMatchObject(draft);
+    });
     it('咖啡厅餐牌、客单与签约档案通过真实 ZIP 恢复', async () => {
         const date = '2026-12-05';
         const state = openCafeDay(migrateBankStateToV3(null, [], date), [], [], date, 1);

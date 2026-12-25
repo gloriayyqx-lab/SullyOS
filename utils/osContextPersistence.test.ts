@@ -50,6 +50,23 @@ it('updateCharacter 写库失败时交还失败；调用方接住了就不再弹
     expect((await DB.getCharacter(id))?.name).toBe('再改');
 });
 
+it('文档导入以完整人设一次创建角色，保存失败不会留下空白角色', async () => {
+    const ref = await mountOS();
+    const before = ref.os.characters.map(char => char.id);
+    const draft = { name: '同名新角色', systemPrompt: '完整人设\n\n保留换行' };
+    const failure = new Error('磁盘已满');
+    const write = vi.spyOn(DB, 'saveCharacter').mockRejectedValueOnce(failure);
+    await act(async () => { await expect(ref.os.addCharacter(draft)).rejects.toBe(failure); });
+    expect(ref.os.characters.map(char => char.id)).toEqual(before);
+    write.mockClear();
+    let id = '';
+    await act(async () => { id = (await ref.os.addCharacter(draft)).id; });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await DB.getCharacter(id)).toMatchObject({ ...draft, memories: [] });
+    expect(ref.os.characters.find(char => char.id === id)).toMatchObject(draft);
+    expect(ref.os.activeCharacterId).toBe(id);
+});
+
 it('启动没读到用户资料时拒绝整份写回', async () => {
     await DB.saveUserProfile({ name: '小明', avatar: 'blobref:me', bio: '人设' } as any);
     vi.spyOn(DB, 'getUserProfile').mockRejectedValueOnce(new Error('读取超时'));
