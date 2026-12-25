@@ -2,7 +2,7 @@ import type { Message, StoryTheaterArchive, StoryTheaterEntry } from '../types';
 import { runMemoryTransaction, txRequest as read } from './memoryPalace/db';
 import { notifyMemoryNodesChanged } from './memoryPalace/nodeChanges';
 import type { EventBox, MemoryLink, MemoryNode, MemoryVector } from './memoryPalace/types';
-import { currentStoryAnchor } from './storyChronology';
+import { currentStoryAnchor, storyFloorDate } from './storyChronology';
 import { makeStoryTheaterId, storyTheaterThreadId } from './storyTheater';
 import { startStepTrace, type StepTraceWriter } from './taskTrace';
 
@@ -47,7 +47,7 @@ async function copyFloors(tx: IDBTransaction, prefix: number[], parent: StoryThe
         const { id, replyTo, metadata, ...message } = row;
         chronology.push({ metadata: {
             theaterInheritedFloor: metadata?.theaterInheritedFloor,
-            theaterStoryDate: metadata?.theaterStoryDate,
+            theaterStoryDate: storyFloorDate(row),
             theaterFollowingAnchor: metadata?.theaterFollowingAnchor,
         } });
         const nextMetadata = { ...metadata, theaterId: entryId, theaterInheritedFloor: true };
@@ -188,10 +188,12 @@ export async function forkStoryBranch(options: {
         const openingDate = currentStoryAnchor(parent, []);
         child = {
             ...parent, id, createdAt: now, updatedAt: now, writesToCharacterMemory: false,
+            autoShareStoryMemory: false,
             branch: { rootId: familyId(parent), parentId: parent.id, name, forkFloor: end,
                 ...(storyDate ? { storyDate } : {}), ...(openingDate ? { openingDate } : {}) },
             archives: shared.map(archive => ({
                 ...archive, id: makeStoryTheaterId(), fromMessageId: messages.get(archive.fromMessageId)!,
+                autoShareRecipientId: undefined,
                 toMessageId: messages.get(archive.toMessageId)!,
                 ...(archive.memoryNodeIds ? { memoryNodeIds: archive.memoryNodeIds.flatMap(id => nodeIds.get(id) ?? []) } : {}),
             })),

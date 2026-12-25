@@ -917,7 +917,10 @@ describe('快照事件的属性宽度', () => {
     });
 
     it('SAR 发布功能保持小快照', () => {
-        expect(Object.keys(collectSARFeatureFlags(undefined, true)).length).toBeLessThanOrEqual(14);
+        expect(Object.keys(collectSARFeatureFlags(undefined, true, true)).length).toBeLessThanOrEqual(15);
+        expect(collectSARFeatureFlags(undefined, true, true).剧情自动写入).toBe('开');
+        expect(collectSARFeatureFlags(undefined, true, null).剧情自动写入).toBe('读取失败');
+        expect(collectSARFeatureFlags(undefined, true, POISON.key as unknown as boolean).剧情自动写入).toBe('关');
         expect(collectSARFeatureFlags(undefined, true).剧情归档前确认).toBe('开');
         expect(collectSARFeatureFlags(undefined, null).剧情归档前确认).toBe('读取失败');
         expect(collectSARFeatureFlags(undefined, POISON.key as unknown as boolean).剧情归档前确认).toBe('关');

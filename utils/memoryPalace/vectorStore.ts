@@ -44,6 +44,8 @@ export async function vectorizeAndStore(
     remoteVectorConfig?: RemoteVectorConfig,
     options: {
         skipDedup?: boolean;
+        /** When a source has its own date/identity domain, compare only its eligible prior nodes. */
+        dedupAgainstIds?: ReadonlySet<string>;
         /** Commit related state in the same local transaction; remote publish still follows success only. */
         commit?: VectorBatchCommit;
         /**
@@ -64,7 +66,8 @@ export async function vectorizeAndStore(
 
     // 2. 加载已有向量用于去重（EventBox summary / 迁移等场景跳过）
     const charId = nodes[0].charId;
-    const existingVectors = options.skipDedup ? [] : await MemoryVectorDB.getAllByCharId(charId);
+    let existingVectors = options.skipDedup || options.dedupAgainstIds?.size === 0 ? [] : await MemoryVectorDB.getAllByCharId(charId);
+    if (options.dedupAgainstIds) existingVectors = existingVectors.filter(vector => options.dedupAgainstIds!.has(vector.memoryId));
 
     const skippedIds: string[] = [];
     const entries: { node: MemoryNode; vector: MemoryVector }[] = [];

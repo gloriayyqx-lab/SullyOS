@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readShareFile } from '../../../utils/pngShare';
-import { storyArchiveRecipientIds } from '../../../utils/storySummaryBoxes';
+import { storyArchiveRecipientIds, storySummaryBoxes } from '../../../utils/storySummaryBoxes';
 import { Archive, ArrowLeft, Database, DownloadSimple, FilmSlate, Plus, SpinnerGap, Trash, UploadSimple, UsersThree, X } from '@phosphor-icons/react';
 import { useOS } from '../../../context/OSContext';
 import TokenImg from '../../os/TokenImg';
@@ -28,7 +28,10 @@ import StoryArchivePanel from './StoryArchivePanel';
 import { StoryAppearanceButton, StoryTheaterThemeProvider } from './StoryTheaterTheme';
 import { deleteStoryTheaterData } from '../../../utils/storyTheaterDeletion';
 import { getStoryBranchFamily } from '../../../utils/storyTheaterBranches';
-import { prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
+import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
+import { autoShareRecipient, storyDateKey } from '../../../utils/storyMemoryDates';
+import { shareAutomaticStoryBoxes } from '../../../utils/storyTheaterMemoryConversion';
+import { resolveMemoryPalaceLlm } from '../../../utils/memoryPalace/pipeline';
 import { trackEvent } from '../../../utils/analytics';
 import StoryTimelinePanel from './StoryTimelinePanel';
 import StoryReviewPanel from './StoryReviewPanel';
@@ -41,7 +44,7 @@ interface Props {
 type View = 'list' | 'editor' | 'session' | 'preset' | 'masks' | 'vectors' | 'archives' | 'timeline' | 'review';
 
 const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) => {
-    const { characters, userProfile, addToast, remoteVectorConfig, apiConfig } = useOS();
+    const { characters, userProfile, addToast, remoteVectorConfig, apiConfig, memoryPalaceConfig } = useOS();
     const [view, setView] = useState<View>('list');
     const [entries, setEntries] = useState<StoryTheaterEntry[]>([]);
     const [customPresets, setCustomPresets] = useState<StoryTheaterPreset[]>([]);
@@ -69,6 +72,20 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
         setEntries(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt));
         setActiveEntry(current => current?.id === saved.id ? saved : current);
     }, []);
+
+    const shareArchived = useCallback(async (entry: StoryTheaterEntry, batchId: string, progress?: (text: string) => void) => {
+        if (!autoShareRecipient(entry)) return entry;
+        const identity = resolveStoryTheaterMask(entry.mask, userProfile, characters, masks);
+        const result = await shareAutomaticStoryBoxes({ entry, batchId, userName: userProfile.name || '用户', identityName: identity.name,
+            llm: resolveMemoryPalaceLlm(memoryPalaceConfig.lightLLM, apiConfig), embedding: memoryPalaceConfig.embedding, remote: remoteVectorConfig, onProgress: progress });
+        if ('error' in result) addToast('事件盒已保存，自动写入未完成，请在事件盒页面重试', 'error');
+        else if (result.completed) addToast(`已按剧情日期写入 ${result.completed} 个事件盒`, 'success');
+        if (storySummaryBoxes(result.entry.archives).some(box => box.batchId === batchId && box.autoShareRecipientId && !storyDateKey(box.storyDate))) {
+            addToast('部分事件缺少明确剧情日期，已保留在事件盒', 'info');
+        }
+        reflectEntry(result.entry);
+        return result.entry;
+    }, [addToast, apiConfig, characters, masks, memoryPalaceConfig, reflectEntry, remoteVectorConfig, userProfile]);
 
     const reportArchiveError = useCallback((entry: StoryTheaterEntry, reason: string) => {
         setArchiveErrors(current => {
@@ -227,6 +244,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
     />;
     if (view === 'review' && activeEntry?.pendingArchiveReview && !activeEntry.writesToCharacterMemory) return <StoryReviewPanel
         key={activeEntry.pendingArchiveReview.id} entry={activeEntry} draft={activeEntry.pendingArchiveReview}
+        onShareArchived={shareArchived}
         onClose={updated => { if (updated) reflectEntry(updated); setView('session'); }}
     />;
 
@@ -261,7 +279,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
         onCancel={() => setView(entries.some(item => item.id === activeEntry.id) ? 'session' : 'list')}
         onSave={saveEntry}
         onManualArchive={async draft => {
-            if (draft.archiveReviewEnabled || draft.pendingArchiveReview) {
+            if (draft.archiveReviewEnabled || draft.pendingArchiveReview || autoShareRecipient(draft)) {
                 const saved = await saveStoryTheaterPreservingArchives(normalizeStoryTheater(draft));
                 // Keep the editor mounted and busy until extraction finishes.
                 const next = await prepareStoryArchiveReview(saved.id, apiConfig, 'manual').catch(error => {
@@ -270,6 +288,12 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
                 });
                 if (!next?.pendingArchiveReview) throw new Error('当前没有可确认的归档草稿。');
                 reflectEntry(next);
+                if (!next.archiveReviewEnabled && autoShareRecipient(next)) {
+                    const review = next.pendingArchiveReview;
+                    const archived = await confirmStoryArchiveReview(next.id, review.id, review.revision, review.items);
+                    reflectEntry(archived);
+                    return shareArchived(archived, review.id);
+                }
                 setView('review');
                 return next;
             }
@@ -298,7 +322,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
                 setTimelineFloor(floorId); setView('timeline'); trackEvent('打开剧情分支时间轴');
             }} onOpenArchiveReview={activeEntry.writesToCharacterMemory ? undefined : () => setView('review')}
             archiveError={failure && failure.lastArchiveId === activeEntry.archives.at(-1)?.id ? failure.reason : ''}
-            onArchiveError={reportArchiveError} onArchiveSaved={reflectEntry} onEntryChange={persistEntryInSession} />;
+            onArchiveError={reportArchiveError} onArchiveSaved={reflectEntry} onShareArchived={shareArchived} onEntryChange={persistEntryInSession} />;
     }
 
     return <div className='h-full w-full flex flex-col bg-stone-100 text-slate-800'>

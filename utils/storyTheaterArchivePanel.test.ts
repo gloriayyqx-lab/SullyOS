@@ -46,6 +46,13 @@ it('requires selecting a box and supplying a date before conversion; exports onl
  expect(vi.mocked(shareOrDownloadFile).mock.calls[0][0].content).toContain('雨夜等待');expect(vi.mocked(shareOrDownloadFile).mock.calls[0][0].content).not.toContain('第二幕');
  fill('事件盒 1 记忆日期','2026-09-01');expect(button('一键转为记忆').disabled).toBe(false);
 });
+it('prefills an explicit reviewed story date but leaves an ambiguous event manual',()=>{
+ entry.archives[1].reviewItems=[{id:'dated',storyDate:'2025年2月3日 · 星期一 · 21:30',content:'回家'},{id:'unknown',storyDate:'次日',content:'出门'}];
+ mount();act(()=>host.querySelector<HTMLInputElement>('[aria-label="选择事件盒 2"]')!.click());
+ expect(host.querySelector<HTMLInputElement>('[aria-label="事件盒 2 记忆日期"]')!.value).toBe('2025-02-03');
+ expect(button('一键转为记忆').disabled).toBe(false);
+ act(()=>host.querySelector<HTMLInputElement>('[aria-label="选择事件盒 3"]')!.click());expect(button('一键转为记忆').disabled).toBe(true);
+});
 it('retains failed selections and completed receipts so retry does not re-convert completed boxes',async()=>{
  vi.mocked(convertStoryArchiveToMemory).mockImplementation(async options=>{
   if(options.archiveId==='two')throw new Error('模型暂时不可用');

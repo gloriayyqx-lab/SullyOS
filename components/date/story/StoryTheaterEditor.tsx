@@ -47,7 +47,7 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
         if (summaryLock.current || saving) return;
         summaryLock.current = true; setSummarizing(true); setSummaryError('');
         try { setDraft(await onManualArchive(draft)); setPendingLayers(0); }
-        catch (error) { setSummaryError(error instanceof Error ? error.message : '总结失败，原文已保留'); }
+        catch (error) { console.warn('[StoryTheater] 手动总结失败', error); setSummaryError(error instanceof Error ? error.message : '总结失败，原文已保留'); }
         finally { summaryLock.current = false; setSummarizing(false); }
     };
     const fileInput = useRef<HTMLInputElement>(null);
@@ -131,7 +131,7 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                     <p className='mt-2 text-[10px] leading-5 text-amber-700'>跟随真实时间：你的输入和角色回复会按各自实际发送的时间记录，无需设置日期。正文中的虚构日期不会改变聊天记录的时间与顺序；如果不希望故事成为共同记忆，请在开始前选择「虚构剧场」。</p>
                     <p className='mt-2 pt-2 border-t border-amber-200 text-[10px] leading-5 font-semibold text-amber-800'>内置真实性保护：角色不能捏造和你的共同记忆，也不能给已有记忆添油加醋。</p>
                 </div> : <div className='mt-5 space-y-5'>
-                    <div className='py-3 border-y border-slate-200 flex items-center justify-between gap-3'><div><div className='text-sm font-semibold'>自动写入角色的日常记忆</div><p className='mt-1 text-[10px] leading-5 text-slate-500'>本剧情仍会按下方设置归档。需要保留时，可在剧情右上角「事件盒」选择摘要、填写日期，手动转为带剧情来源的记忆。</p></div><span className='shrink-0 px-2 py-1 rounded-full bg-slate-200 text-[9px] font-bold text-slate-500'>关闭</span></div>
+                    <div className='py-3 border-y border-slate-200 flex items-center justify-between gap-3'><div><div className='text-sm font-semibold'>自动写入角色的日常记忆</div><p className='mt-1 text-[10px] leading-5 text-slate-500'>{draft.branch || draft.characterIds.length !== 1 || draft.archiveStrategy === 'vector' ? '仅支持单角色主线的事件盒或手动总结。' : '开启后自动补齐剧情时间指令，无需更改预设。新归档事件按剧情日期转化为角色记忆，日期不明确的事件留在事件盒供手动确认；不会写入普通聊天原文。'}</p></div><fieldset disabled={!!draft.branch || draft.characterIds.length !== 1 || draft.archiveStrategy === 'vector' || !!draft.pendingArchiveReview}><Toggle label='自动写入角色的日常记忆' value={!!draft.autoShareStoryMemory && !draft.branch && draft.characterIds.length === 1 && draft.archiveStrategy !== 'vector'} onChange={value => update('autoShareStoryMemory', value)} /></fieldset></div>
                     <div className='flex items-start justify-between gap-5'><div><div className='text-sm font-semibold'>记忆输入</div><p className='mt-1 text-[10px] text-slate-500'>默认关闭；打开后角色会带着既有记忆进入虚构故事。关闭时只读取名字、核心指令和世界观。</p></div><Toggle value={draft.carryCharacterMemory} onChange={value => update('carryCharacterMemory', value)} /></div>
                     {draft.carryCharacterMemory && <div className='space-y-2'>{memoryParticipants.map(char => <label key={char.id} className='flex items-center gap-3 text-xs'><span className='flex-1 truncate'>{char.name}{draft.mask?.type === 'character' && draft.mask.id === char.id ? '（当前身份）' : ''} 最近原文</span><input type='number' min={0} max={500} value={draft.characterContextLimits[char.id] ?? 100} onChange={event => update('characterContextLimits', { ...draft.characterContextLimits, [char.id]: Math.max(0, Math.min(500, Number(event.target.value) || 0)) })} className='w-20 px-3 py-2 rounded-xl bg-white border border-slate-200 text-right' /><span className='text-slate-400'>条</span></label>)}</div>}
                     <div><div className='text-sm font-semibold'>归档方式</div><div className='mt-2 grid grid-cols-3 p-1 rounded-xl bg-slate-200'>
@@ -142,7 +142,7 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                         <fieldset disabled={!!draft.pendingArchiveReview}><Toggle label='归档前确认' value={!!draft.archiveReviewEnabled} onChange={value => update('archiveReviewEnabled', value)} /></fieldset>
                     </div>
                     {draft.archiveMode === 'manual' ? <div className='space-y-3'>
-                        <p className='text-[10px] leading-5 text-slate-500'>由你决定何时结束一段剧情。点击后，将全部未归档内容（含最新回复）总结为事件盒，原文保留，不写入角色正常记忆。此模式不会自动归档。</p>
+                        <p className='text-[10px] leading-5 text-slate-500'>由你决定何时结束一段剧情。点击后，将全部未归档内容（含最新回复）总结为事件盒，原文保留。开启自动写入时将转化有明确日期的事件。此模式不会自动归档。</p>
                         <p className='text-xs text-slate-600'>{pendingLayers === null ? '正在读取剧情…' : pendingLayers + ' 层未归档'}（一条输入或回复算一层）</p>
                         <button onClick={() => void summarize()} disabled={summarizing || saving || !pendingLayers || !hasCompleteReply || !draft.title.trim()} className='w-full py-3 rounded-xl bg-violet-600 text-white text-xs font-bold disabled:opacity-40'>{summarizing ? '正在总结…' : '手动总结'}</button>
                         {!!pendingLayers && !hasCompleteReply && <p className='text-[10px] text-slate-500'>请先完成本轮回复，再总结。</p>}

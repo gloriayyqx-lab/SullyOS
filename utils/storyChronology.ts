@@ -1,13 +1,16 @@
 import type { Message, StoryTheaterEntry } from '../types';
+import { sceneStoryTime } from './storyMemoryDates';
+
+type StoryDateRow = Pick<Message, 'metadata'> & Partial<Pick<Message, 'role' | 'content'>>;
 
 /** Fictional labels such as “上元节前夜” are text, never wall-clock timestamps. */
-export const storyFloorDate = (message: Pick<Message, 'metadata'>): string => {
+export const storyFloorDate = (message: StoryDateRow): string => {
     const date = message.metadata?.theaterStoryDate;
-    return typeof date === 'string' ? date.trim() : '';
+    return (typeof date === 'string' ? date.trim() : '') || sceneStoryTime(message);
 };
 
 /** The caller passes only the chronological prefix actually available at this point in the story. */
-export function currentStoryAnchor(entry: StoryTheaterEntry, rows: Pick<Message, 'metadata'>[]): string {
+export function currentStoryAnchor(entry: StoryTheaterEntry, rows: StoryDateRow[]): string {
     if (entry.writesToCharacterMemory) return '';
     const fork = entry.branch;
     const afterFork = fork && (rows.length >= fork.forkFloor || rows.some(row => !row.metadata?.theaterInheritedFloor));

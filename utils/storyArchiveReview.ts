@@ -8,7 +8,8 @@ import type { EmbeddingConfig, MemoryNode, MemoryVector, RemoteVectorConfig } fr
 import { vectorizeAndStore } from './memoryPalace/vectorStore';
 import { notifyStoryVectorsSaved, storyVectorReviewContent } from './storyTheaterVectorMemory';
 import { datedStoryEvent } from './storySummaryBoxes';
-import { storyArchiveTimeContext } from './storyChronology';
+import { storyArchiveTimeContext, storyArchiveFloorTimes } from './storyChronology';
+import { autoShareRecipient, groupDatedStoryItems, storyDateKey } from './storyMemoryDates';
 import { hasRunnableMemoryPalaceLlm } from './memoryPalace/pipeline';
 
 type ReviewApi = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model'>;
@@ -32,7 +33,15 @@ function sourceDigest(rows: Message[], time: ReturnType<typeof storyArchiveTimeC
 function verifySource(entry: StoryTheaterEntry, rows: Message[], draft: StoryArchiveReviewDraft): Message[] {
     const batch = rows.filter(row => !row.metadata?.theaterArchived).slice(0, draft.messageCount);
     if (!batch.length || batch.length !== draft.messageCount || batch[0].id !== draft.fromMessageId
-        || batch[batch.length - 1].id !== draft.toMessageId || sourceDigest(batch, storyArchiveTimeContext(entry, rows, batch)) !== draft.sourceDigest) {
+        || batch[batch.length - 1].id !== draft.toMessageId) {
+        throw new Error('草稿对应的剧情原文已变更，请放弃旧草稿并重新提取');
+    }
+    const digest = sourceDigest(batch, storyArchiveTimeContext(entry, rows, batch));
+    // Drafts from before scene-header recognition only fingerprinted manual labels.
+    // Accept their old digest without changing the text or explicit dates they verified.
+    const legacyDigest = !draft.autoShareRecipientId && digest !== draft.sourceDigest
+        ? sourceDigest(batch, storyArchiveTimeContext(entry, rows.map(row => ({ ...row, content: '' })), batch)) : undefined;
+    if (digest !== draft.sourceDigest && legacyDigest !== draft.sourceDigest) {
         throw new Error('草稿对应的剧情原文已变更，请放弃旧草稿并重新提取');
     }
     return batch;
@@ -42,7 +51,7 @@ function parseItems(raw: string): StoryArchiveReviewItem[] {
     let result: unknown;
     try {
         result = JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1'));
-    } catch { /* use the same actionable message for malformed replies */ }
+    } catch (error) { throw new Error('模型未返回完整的逐条事件与剧情时间，原文仍未归档', { cause: error }); }
     if (!Array.isArray(result) || !result.length || result.some(row => !row || typeof row.content !== 'string'
         || !row.content.trim() || typeof row.storyDate !== 'string')) {
         throw new Error('模型未返回完整的逐条事件与剧情时间，原文仍未归档');
@@ -98,7 +107,8 @@ export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigg
     return withReviewLock(entryId, async () => {
         const entry = await freshEntry(entryId);
         if (entry.pendingArchiveReview) return entry;
-        if (!entry.archiveReviewEnabled) throw new Error('请先开启归档前确认');
+        const recipient = autoShareRecipient(entry);
+        if (!entry.archiveReviewEnabled && !recipient) throw new Error('请先开启归档前确认');
         if ((entry.archiveMode ?? 'auto') !== trigger) return null;
         const history = storyRows(await DB.getMessagesByCharId(storyTheaterThreadId(entryId), true), entryId);
         const rows = history.filter(row => !row.metadata?.theaterArchived);
@@ -109,15 +119,21 @@ export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigg
             throw new Error('请在记忆宫殿设置补全提取用的副 API，或配置可用的主 API。原文仍未归档');
         }
         const time = storyArchiveTimeContext(entry, history, batch);
+        // Once a batch has been queued for automatic sharing, unpacking it must not
+        // silently share a regenerated version again. Manual conversion is still possible.
+        const eligible = recipient && !batch.some(row => row.metadata?.theaterAutoShareQueued) ? recipient : undefined;
+        const items = parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous, !!recipient));
+        const days = new Set([...storyArchiveFloorTimes(entry, history, batch).values()].map(storyDateKey).filter(Boolean));
         const draft: StoryArchiveReviewDraft = {
             id: makeStoryTheaterId(), revision: 0, strategy: trigger === 'manual' ? 'summary' : entry.archiveStrategy,
-            items: parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous)),
+            items: recipient ? groupDatedStoryItems(items, days) : items,
+            ...(eligible ? { autoShareRecipientId: eligible } : {}),
             fromMessageId: batch[0].id, toMessageId: batch[batch.length - 1].id,
             messageCount: batch.length, sourceDigest: sourceDigest(batch, time),
         };
         return changeEntry(entryId, ['messages'], async (fresh, tx) => {
             if (fresh.pendingArchiveReview) return fresh;
-            if (!fresh.archiveReviewEnabled || (fresh.archiveMode ?? 'auto') !== trigger || fresh.archiveStrategy !== entry.archiveStrategy
+            if (fresh.archiveReviewEnabled !== entry.archiveReviewEnabled || autoShareRecipient(fresh) !== recipient || (fresh.archiveMode ?? 'auto') !== trigger || fresh.archiveStrategy !== entry.archiveStrategy
                 || fresh.title !== entry.title || fresh.archiveAfter !== entry.archiveAfter || fresh.archiveKeepRecent !== entry.archiveKeepRecent) {
                 throw new Error('剧情归档设置已变更，草稿未保存');
             }
@@ -177,8 +193,10 @@ export function confirmStoryArchiveReview(entryId: string, draftId: string, revi
         const commit = (vectors: VectorEntry[]) => changeEntry(entryId, ['messages', ...(vectors.length ? ['memory_nodes', 'memory_vectors'] : [])], async (fresh, tx) => {
             requireDraft(fresh, draftId, revision);
             const batch = verifySource(fresh, await readHistory(tx, entryId), draft);
+            const autoRecipient = draft.strategy === 'summary' && draft.autoShareRecipientId && autoShareRecipient(fresh) === draft.autoShareRecipientId
+                && !batch.some(row => row.metadata?.theaterAutoShareQueued) ? draft.autoShareRecipientId : undefined;
             for (const row of batch) {
-                tx.objectStore('messages').put({ ...row, metadata: { ...row.metadata, theaterArchived: true, theaterArchiveStrategy: draft.strategy } });
+                tx.objectStore('messages').put({ ...row, metadata: { ...row.metadata, theaterArchived: true, theaterArchiveStrategy: draft.strategy, ...(autoRecipient ? { theaterAutoShareQueued: true } : {}) } });
             }
             for (const { node, vector } of vectors) {
                 tx.objectStore('memory_nodes').add(node);
@@ -186,6 +204,7 @@ export function confirmStoryArchiveReview(entryId: string, draftId: string, revi
             }
             return { ...fresh, pendingArchiveReview: undefined, archives: [...fresh.archives, {
                 id: draft.id, createdAt: now, strategy: draft.strategy,
+                ...(autoRecipient ? { autoShareRecipientId: autoRecipient } : {}),
                 fromMessageId: draft.fromMessageId, toMessageId: draft.toMessageId, messageCount: draft.messageCount,
                 ...(draft.strategy === 'summary' ? { reviewItems: items, summary: items.map(datedStoryEvent).join('\n\n') }
                     : { reviewedVector: true, memoryNodeIds: vectors.map(({ node }) => node.id) }),

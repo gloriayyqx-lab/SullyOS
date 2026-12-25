@@ -19,6 +19,7 @@ import { isOutputLimitReason } from './outputLimit';
 import { IS_IOS_PACKAGE } from './iosPackage';
 import { hasReliableMessageTimestamp } from './storyTheaterTimeline';
 import { storyFloorDate } from './storyChronology';
+import { storyDateKey } from './storyMemoryDates';
 
 export type StoryApiRole = 'system' | 'user' | 'assistant';
 export function hasStoryTheaterParticipant(entry: StoryTheaterEntry, characters: CharacterProfile[]): boolean {
@@ -224,6 +225,7 @@ export const normalizeStoryTheater = (entry: StoryTheaterEntry): StoryTheaterEnt
                 : { type: 'user' },
         characterIds: Array.isArray(entry.characterIds) ? entry.characterIds.filter(Boolean) : [],
         writesToCharacterMemory,
+        autoShareStoryMemory: !writesToCharacterMemory && !entry.branch && entry.archiveStrategy !== 'vector' && entry.characterIds?.length === 1 && entry.autoShareStoryMemory === true,
         characterMemoryDates: entry.characterMemoryDates || {},
         carryCharacterMemory: writesToCharacterMemory ? true : entry.carryCharacterMemory === true,
         characterContextLimits: entry.characterContextLimits || {},
@@ -1024,12 +1026,33 @@ const pushPromptMessage = (messages: StoryApiMessage[], role: StoryApiRole, cont
     messages.push({ role, content: clean });
 };
 
+/** Only count enabled, actually sent preset instructions, not historical examples
+ * or role-card/worldbook text that happens to mention the protocol. */
+const hasStoryClockFormat = (content: string): boolean => {
+    for (const scene of content.matchAll(/<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/gi)) {
+        const time = /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(scene[1])?.[1]?.trim();
+        if (time && (storyDateKey(time) || /\bYYYY(?:年|-)(?:M{1,2})(?:月|-)(?:D{1,2})(?:日)?/i.test(time))) return true;
+    }
+    return false;
+};
+
+const STORY_CLOCK_OUTPUT_GUARD = [
+    '### 虚构剧场时间（自动写入记忆）',
+    '每次正篇回复最顶部只输出一个当前场景条，不用代码块，再按原预设写正文：',
+    '<scene_header>\n<time>YYYY-MM-DD HH:mm</time>\n<place>当前剧情地点</place>\n</scene_header>',
+    '- 把占位符替换为剧情中实际的完整公历年月日、24 小时时分与当前场景地点。地点承接本剧情已经确立的现场，随人物移动或转场更新；写到足以区分具体现场，不使用设备定位。原预设如有局面或其他场景条字段，保留在同一个场景条；正文人称、文风、篇幅及其他输出格式均沿用原预设。',
+    '- 优先执行用户本轮明确指定的日期或跳时，其次承接本剧情最近的时间标记、前提与正文。尚未确立日期的新剧情可按时代、季节和情节确定一个合理日期，此后连续推进，不每轮重设。不使用设备现实时间或角色过去记忆的日期作为当前剧情时间。',
+    '- 场景条始终记录主线当前时间，回忆、梦境、插叙的时间留在正文。如果故事明确使用无法换算的虚构历法，保留其真实剧情标记，不编造公历日期；旧的未标日期事件不追补猜测日期。',
+].join('\n');
+
 export const compileStoryPreset = (input: {
     preset?: StoryTheaterPreset | null;
     slots: StoryPromptSlots;
     historyMessages?: StoryApiMessage[];
     userName: string;
     characterNames: string[];
+    /** Provided only for an eligible fictional mainline with automatic memory sharing. */
+    storyClock?: { timeline: string };
 }): { messages: StoryApiMessage[]; settings: StoryGenerationSettings; assistantPrefill?: StoryApiMessage } => {
     const { preset, slots, userName, characterNames } = input;
     const document = (preset || BUILTIN_NIGHT_SCREENING_PRESET).document;
@@ -1049,6 +1072,7 @@ export const compileStoryPreset = (input: {
     // 糯米机原生 Prompt Manager 按数组顺序送出；同一个 marker 只注入一次，
     // 角色资料始终使用一份完整的沙盒上下文。
     const injectedMarkers = new Set<string>();
+    let hasPresetStoryClock = false;
     for (let index = 0; index < document.prompts.length; index += 1) {
         const prompt = document.prompts[index];
         if (
@@ -1080,6 +1104,7 @@ export const compileStoryPreset = (input: {
         }
         if (!raw.trim()) continue;
         pushPromptMessage(messages, prompt.role, macroReplace(raw, userName, characterNames));
+        if (input.storyClock && !hasPresetStoryClock && !prompt.marker && prompt.role !== 'assistant' && hasStoryClockFormat(raw)) hasPresetStoryClock = true;
     }
 
     // 兼容没有任何原生槽位的旧自定义预设，确保角色设定前世界书不会静默丢失。
@@ -1088,7 +1113,23 @@ export const compileStoryPreset = (input: {
     }
 
     const prefill = String(document.assistantPrefill || '').trim();
-    const assistantPrefill = prefill ? { role: 'assistant' as const, content: macroReplace(prefill, userName, characterNames) } : undefined;
+    let assistantPrefill = prefill ? { role: 'assistant' as const, content: macroReplace(prefill, userName, characterNames) } : undefined;
+    if (input.storyClock) {
+        if (!hasPresetStoryClock) pushPromptMessage(messages, 'system', STORY_CLOCK_OUTPUT_GUARD);
+        // Imported presets can omit the scenario slot. Keep the last fictional
+        // time anchor available without requiring the user to edit that preset.
+        if (!injectedMarkers.has('scenario')) pushPromptMessage(messages, 'system', input.storyClock.timeline);
+        // A body-first prefill would precede the scene header and defeat the
+        // strict date parser. Retain its text as a body-start instruction instead.
+        if (assistantPrefill && !/^<scene_header\b/i.test(assistantPrefill.content)) {
+            pushPromptMessage(messages, 'system', [
+                '### 正文起始文本（虚构时间兼容）',
+                '先输出完整的顶部场景条，场景条之后按原预设以下列文本开始正文：',
+                assistantPrefill.content,
+            ].join('\n'));
+            assistantPrefill = undefined;
+        }
+    }
 
     return {
         messages,

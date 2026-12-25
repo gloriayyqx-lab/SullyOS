@@ -2537,6 +2537,8 @@ export interface StoryArchiveReviewDraft {
     toMessageId: number;
     messageCount: number;
     sourceDigest: string;
+    /** Recipient fixed when preparing a dated batch; absent in older drafts. */
+    autoShareRecipientId?: string;
 }
 
 export interface StoryTheaterArchive {
@@ -2553,6 +2555,7 @@ export interface StoryTheaterArchive {
     reviewItems?: (StoryArchiveReviewItem & { memoryConversions?: StoryTheaterArchive['memoryConversions'] })[];
     reviewedVector?: boolean;
     createdAt: number;
+    autoShareRecipientId?: string;
     /** 用户主动转为角色记忆的回执；与聊天高水位无关，随整机备份保留。 */
     memoryConversions?: Record<string, {
         date: string;
@@ -2618,6 +2621,8 @@ export interface StoryTheaterEntry {
     archiveKeepRecent?: number;
     archiveMode?: 'auto' | 'manual';
     archiveReviewEnabled?: boolean;
+    /** Opt-in: dated event boxes, not live message mirrors. */
+    autoShareStoryMemory?: boolean;
     pendingArchiveReview?: StoryArchiveReviewDraft;
     archiveStrategy: StoryTheaterArchiveStrategy;
     archives: StoryTheaterArchive[];

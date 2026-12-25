@@ -13,9 +13,10 @@ interface Props {
     entry: StoryTheaterEntry;
     draft: StoryArchiveReviewDraft;
     onClose: (updated?: StoryTheaterEntry) => void;
+    onShareArchived?: (entry: StoryTheaterEntry, batchId: string) => Promise<StoryTheaterEntry>;
 }
 
-export default function StoryReviewPanel({ entry, draft, onClose }: Props) {
+export default function StoryReviewPanel({ entry, draft, onClose, onShareArchived }: Props) {
     const { memoryPalaceConfig, remoteVectorConfig, addToast } = useOS();
     const { requestConfirm, confirmDialog } = useConfirmDialog();
     const [items, setItems] = useState<StoryArchiveReviewItem[]>(draft.items);
@@ -74,11 +75,13 @@ export default function StoryReviewPanel({ entry, draft, onClose }: Props) {
                 next = await confirmStoryArchiveReview(entry.id, draft.id, draft.revision, items, memoryPalaceConfig.embedding, remoteVectorConfig);
                 trackEvent('确认剧情归档', { 结果: '成功' });
                 addToast(draft.strategy === 'vector' ? '记忆已存入本分支，可在续写时召回' : '记忆已收进本分支的事件盒', 'success');
+                if (onShareArchived) next = await onShareArchived(next, draft.id);
             } else {
                 next = await discardStoryArchiveReview(entry.id, draft.id, draft.revision);
             }
             onClose(next);
         } catch (reason) {
+            console.warn('[StoryTheater] 保存归档草稿失败', reason);
             if (action === 'confirm') trackEvent('确认剧情归档', { 结果: '失败' });
             setError(reason instanceof Error ? reason.message : '保存失败，请重试。');
             setSaveFailed(true);

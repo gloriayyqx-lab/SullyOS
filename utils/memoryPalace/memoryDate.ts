@@ -1,4 +1,5 @@
 import type { EventBox, MemoryDateRange, MemoryNode } from './types';
+import { getLocalDateKey } from '../localDate';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -186,6 +187,13 @@ export function formatMemoryNodeDate(
     box?: EventBox | null,
     nodeLookup?: (id: string) => MemoryNode | undefined,
 ): string | null {
+    // Legacy conversions keep their explicit label; new ones use the already
+    // stored event day. Neither should acquire a real-world relative distance.
+    if (node.origin === 'system' && /^【剧情《[^\r\n]*?》的经历】/.test(node.content)) {
+        const legacyDate = /^【剧情《[^\r\n]*?》的经历】【剧情日期：(\d{4}-\d{2}-\d{2})】/.exec(node.content)?.[1];
+        if (legacyDate) return `剧情日期：${legacyDate}`;
+        if (isValidMemoryTimestamp(node.createdAt)) return `剧情日期：${getLocalDateKey(new Date(node.createdAt))}`;
+    }
     const resolved = resolveNodeDateRange(node, box, nodeLookup);
     if (resolved === null) return null;
     if (resolved === 'use_created_at') return formatMemoryDateWithDistance(node.createdAt, now);

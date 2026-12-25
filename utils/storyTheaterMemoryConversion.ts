@@ -10,6 +10,8 @@ import {bm25Index} from './memoryPalace/bm25Index';
 import {notifyMemoryNodesChanged} from './memoryPalace/nodeChanges';
 import {MEMORY_AUTO_ARCHIVE_SYNC_EVENT} from './memoryPalace/autoArchive';
 import type {EmbeddingConfig,MemoryNode,MemoryVector,RemoteVectorConfig} from './memoryPalace/types';
+import {autoShareRecipient,storyDateKey} from './storyMemoryDates';
+import {acquireArchiveLock} from './storyTheaterArchive';
 
 type Receipt=NonNullable<StoryTheaterArchive['memoryConversions']>[string];
 type Entry={node:MemoryNode;vector:MemoryVector};
@@ -38,7 +40,7 @@ const sourceKey=(entry:StoryTheaterEntry,archive:StoryTheaterArchive)=>JSON.stri
 ]);
 
 /** Nodes, neural links and the per-box receipt either all commit or all roll back. */
-export async function commitStoryMemoryConversion(snapshot:StoryTheaterEntry,archive:StoryTheaterArchive,char:CharacterProfile,date:string,nodes:MemoryNode[],entries:Entry[],skipped:number){
+export async function commitStoryMemoryConversion(snapshot:StoryTheaterEntry,archive:StoryTheaterArchive,char:CharacterProfile,date:string,nodes:MemoryNode[],entries:Entry[],skipped:number,automatic=false){
  const palace=!!char.memoryPalaceEnabled;
  const saved=palace?entries.map(e=>e.node):nodes;
  const linked=buildAutoArchiveFragments(saved,0,true)?.fragments??[];
@@ -60,6 +62,7 @@ export async function commitStoryMemoryConversion(snapshot:StoryTheaterEntry,arc
     const source=fresh && storySummaryBoxes(fresh.archives).find(box=>box.id===archive.id);
     if(!fresh||!source||!character||!fresh.characterIds.includes(char.id))throw new Error('剧情、事件盒或接收角色已变更，请重新打开后再试');
     if(source.memoryConversions?.[char.id])throw new Error('这个事件盒已经转化给该角色，无需重复操作');
+    if(automatic&&(autoShareRecipient(fresh)!==char.id||source.autoShareRecipientId!==char.id||storyDateKey(source.storyDate)!==date))throw new Error('自动写入设置或剧情日期已变更');
     if(sourceKey(fresh,source)!==sourceKey(snapshot,archive)||!!character.memoryPalaceEnabled!==palace)throw new Error('来源或角色记忆设置已变更，本次未保存，请重试');
     for(const {node,vector} of entries){
      if(node.charId!==char.id||vector.charId!==char.id||node.id!==vector.memoryId)throw new Error('记忆所属角色不匹配');
@@ -88,6 +91,7 @@ export async function commitStoryMemoryConversion(snapshot:StoryTheaterEntry,arc
 export async function convertStoryArchiveToMemory(options:{
  entryId:string;archiveId:string;charId:string;date:string;userName:string;identityName:string;
  llm:LightLLMConfig;embedding?:EmbeddingConfig;remote?:RemoteVectorConfig;onProgress?:(text:string)=>void;
+ automatic?:boolean;
 }){
  const {entryId,archiveId,charId,date,llm,embedding,remote}=options;
  storyMemoryDate(date);
@@ -99,11 +103,12 @@ export async function convertStoryArchiveToMemory(options:{
   const entry=stories.find(e=>e.id===entryId),archive=entry && storySummaryBoxes(entry.archives).find(box=>box.id===archiveId);
   if(!entry||!archive||!char||!entry.characterIds.includes(charId))throw new Error('找不到剧情事件盒或接收角色');
   if(archive.memoryConversions?.[charId])return {entry,receipt:archive.memoryConversions[charId],alreadyConverted:true};
+  if(options.automatic&&(autoShareRecipient(entry)!==charId||archive.autoShareRecipientId!==charId||storyDateKey(archive.storyDate)!==date))throw new Error('自动写入设置或剧情日期已变更');
   const messages=storyArchiveExtractionMessages(archive,charId,date);
   if(!llm?.baseUrl||!llm.model)throw new Error('请先配置记忆副 API 或主 API');
   if(char.memoryPalaceEnabled&&(!embedding?.baseUrl||!embedding.model||!embedding.apiKey))throw new Error('该角色已启用记忆宫殿，请先完成向量 API 配置');
   options.onProgress?.('LLM 正在把事件盒整理为角色记忆…');
-  const context=`目标角色：${char.name}。用户：${options.userName||'用户'}。用户在剧情中使用的身份：${options.identityName}。\n来源是剧情《${entry.title}》的第三人称事件盒，不是角色亲口说出的对话。只转换目标角色参与或明确知晓的事件；其他人物保持原名，不得把用户扮演的角色当成用户现实身份。保留重要因果和情绪，不补写摘要里没有的细节。\n这是剧情经历，记忆正文须保留剧情来源，不得记成现实发生的共同经历。用户指定记忆日期为 ${date}，不使用故事正文中的虚构日期覆盖它。`;
+  const context=`目标角色：${char.name}。用户：${options.userName||'用户'}。用户在剧情中使用的身份：${options.identityName}。\n来源是剧情《${entry.title}》的第三人称事件盒，不是角色亲口说出的对话。只转换目标角色参与或明确知晓的事件；其他人物保持原名，不得把用户扮演的角色当成用户现实身份。保留重要因果和情绪，不补写摘要里没有的细节。\n这是剧情经历，不得记成现实发生的共同经历。程序会统一添加剧情来源标题，正文直接叙述经历，不重复写“在剧情《${entry.title}》中”。用户指定归档日期为 ${date}，日期由程序单独保存，正文不要重复该事件的年月日。摘要明确记录了实际发生时分时，仅用 HH:mm 表示该事件时间；未明确时分则省略，不推测。消息行首显示的 12:00 仅是归档日期的定位值，绝非事件实际发生时间。正文提及的其他有意义的日期（如约定、生日）仍应保留。不要用故事正文中的虚构日期覆盖指定归档日。`;
   const extracted=await extractMemoriesFromBuffer(messages,char.id,char.name,{...llm,deferPlateMaintenance:true},context,options.userName,[],[]);
   if(!extracted.memories.length||extracted.memories.some(node=>typeof node.content!=='string'||!node.content.trim()))throw new Error('没有提取出可用记忆，本事件盒未标记为已转化，可稍后重试');
   const timestamp=storyMemoryDate(date);
@@ -111,11 +116,41 @@ export async function convertStoryArchiveToMemory(options:{
   let result:Awaited<ReturnType<typeof commitStoryMemoryConversion>>|undefined;
   if(char.memoryPalaceEnabled){
    options.onProgress?.('正在写入记忆宫殿并关联神经链接…');
-   await vectorizeAndStore(nodes,embedding!,remote,{commit:async entries=>{result=await commitStoryMemoryConversion(entry,archive,char,date,nodes,entries,nodes.length-entries.length);}});
+   // A similar incident on a different fictional date (or in the real timeline) is not a duplicate.
+   const dedupAgainstIds=options.automatic?new Set(storySummaryBoxes(entry.archives).flatMap(box=>{
+    const receipt=box.memoryConversions?.[charId];return receipt?.date===date?receipt.memoryIds:[];
+   })):undefined;
+   await vectorizeAndStore(nodes,embedding!,remote,{dedupAgainstIds,commit:async entries=>{result=await commitStoryMemoryConversion(entry,archive,char,date,nodes,entries,nodes.length-entries.length,options.automatic);}});
   }else{
    options.onProgress?.('正在写入神经链接记忆…');
-   result=await commitStoryMemoryConversion(entry,archive,char,date,nodes,[],0);
+   result=await commitStoryMemoryConversion(entry,archive,char,date,nodes,[],0,options.automatic);
   }
   return {...result!,alreadyConverted:false};
  }finally{running.delete(key);}
+}
+
+/** Only explicitly queued, dated boxes. Source receipts make partial failures retryable. */
+export function pendingAutomaticStoryBoxes(entry:StoryTheaterEntry,batchId?:string){
+ const recipient=autoShareRecipient(entry);
+ return recipient?storySummaryBoxes(entry.archives).filter(box=>(!batchId||box.batchId===batchId)&&box.autoShareRecipientId===recipient&&!box.memoryConversions?.[recipient]&&!!storyDateKey(box.storyDate)):[];
+}
+
+export async function shareAutomaticStoryBoxes(options:{entry:StoryTheaterEntry;batchId?:string;userName:string;identityName:string;llm:LightLLMConfig;embedding?:EmbeddingConfig;remote?:RemoteVectorConfig;onProgress?:(text:string)=>void}){
+ let entry=options.entry,completed=0;
+ const charId=autoShareRecipient(entry),boxes=pendingAutomaticStoryBoxes(entry,options.batchId);
+ if(!charId||!boxes.length)return {entry,completed};
+ let release:(()=>void)|undefined;
+ try{
+  release=acquireArchiveLock(entry.id,`auto-share:${entry.id}`,'正在自动写入角色记忆');
+  for(const box of boxes){
+   const result=await convertStoryArchiveToMemory({...options,entryId:entry.id,archiveId:box.id,charId,date:storyDateKey(box.storyDate),automatic:true,onProgress:text=>options.onProgress?.(`${completed+1}/${boxes.length} · ${text}`)});
+   entry=result.entry;completed++;
+  }
+  return {entry,completed};
+ }catch(error){
+  console.warn('[StoryTheater] 自动转化事件盒失败',error);
+  try{entry=(await DB.getStoryTheaters()).find(story=>story.id===entry.id)??entry;}
+  catch(readError){console.warn('[StoryTheater] 自动转化失败后刷新剧情失败',readError);}
+  return {entry,completed,error};
+ }finally{release?.();}
 }

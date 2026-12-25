@@ -5,7 +5,7 @@ import {DB} from './db';
 import {MemoryNodeDB,MemoryVectorDB} from './memoryPalace/db';
 import {extractMemoriesFromBuffer} from './memoryPalace/extraction';
 import {getEmbeddings} from './memoryPalace/embedding';
-import {convertStoryArchiveToMemory,storyArchiveExtractionMessages,storyMemoryDate} from './storyTheaterMemoryConversion';
+import {convertStoryArchiveToMemory,storyArchiveExtractionMessages,storyMemoryDate,shareAutomaticStoryBoxes,pendingAutomaticStoryBoxes} from './storyTheaterMemoryConversion';
 import {storySummaryBoxes,storyArchiveRecipientIds} from './storySummaryBoxes';
 import {getLocalDateKey} from './localDate';
 import {mergePalaceFragmentsIntoMemories} from './memoryPalace/pipeline';
@@ -24,6 +24,47 @@ beforeEach(async()=>{
  vi.mocked(getEmbeddings).mockResolvedValue([new Float32Array([1,0])]);
 });
 describe('story box → character memory',()=>{
+ it('automatically converts only a queued dated event, uses its fictional day and retries via receipt',async()=>{
+  entry.autoShareStoryMemory=true;entry.archives[0].autoShareRecipientId=char.id;
+  entry.archives[0].reviewItems=[{id:'dated',content:'归家',storyDate:'2024-03-04'},{id:'unknown',content:'未定日期',storyDate:''}];
+  await DB.saveStoryTheater(entry);
+  const input={entry,userName:'用户',identityName:'小雨',llm,embedding};
+  vi.mocked(getEmbeddings).mockRejectedValueOnce(new Error('embedding offline'));
+  const failed=await shareAutomaticStoryBoxes(input);expect(failed).toHaveProperty('error');expect(pendingAutomaticStoryBoxes(failed.entry)).toHaveLength(1);
+  const saved=await shareAutomaticStoryBoxes({...input,entry:failed.entry});expect(saved.completed).toBe(1);
+  const memory=await MemoryNodeDB.getById(node().id);expect(getLocalDateKey(new Date(memory!.createdAt))).toBe('2024-03-04');
+  expect(memory!.content).toBe(`【剧情《雨夜车站》的经历】${node().content}`);expect(memory!.content).not.toContain('2024-03-04');expect(pendingAutomaticStoryBoxes(saved.entry)).toEqual([]);
+  expect((await shareAutomaticStoryBoxes({...input,entry:saved.entry})).completed).toBe(0);
+ });
+ it('preserves explicit fictional clock time in the text without duplicating the archived day',async()=>{
+  entry.archives[0].summary='19:30，小雨和阿泽在车站等待。';await DB.saveStoryTheater(entry);
+  vi.mocked(extractMemoriesFromBuffer).mockResolvedValueOnce({memories:[{...node(),content:'19:30，我和小雨在车站等待。'}],crossTimeLinks:[],eventBoxHints:[],unpinIds:[],corrections:[]});
+  const result=await call();
+  const saved=await MemoryNodeDB.getById(node().id),actor=await DB.getCharacter(char.id);
+  expect(saved!.content).toBe('【剧情《雨夜车站》的经历】19:30，我和小雨在车站等待。');
+  expect(actor!.memories[1]).toMatchObject({date:'2025-02-03',summary:saved!.content});
+  expect(result.receipt.date).toBe('2025-02-03');
+  const instruction=vi.mocked(extractMemoriesFromBuffer).mock.calls[0][4];
+  expect(instruction).toContain('仅用 HH:mm');expect(instruction).toContain('未明确时分则省略');expect(instruction).toContain('12:00 仅是归档日期的定位值');
+ });
+ it('does not discard an identical embedding belonging to a different fictional day',async()=>{
+  const old={...node(),id:'different-date-'+serial,createdAt:new Date(2024,2,3,12).getTime(),embedded:true};
+  await MemoryNodeDB.saveVectorizedMany([{node:old,vector:{memoryId:old.id,charId:char.id,vector:[1,0],dimensions:2,model:'test'}}]);
+  entry.autoShareStoryMemory=true;entry.archives[0].autoShareRecipientId=char.id;
+  entry.archives[0].reviewItems=[{id:'dated',content:'再次归家',storyDate:'2024-03-04'}];await DB.saveStoryTheater(entry);
+  const result=await shareAutomaticStoryBoxes({entry,userName:'用户',identityName:'小雨',llm,embedding});
+  expect(result.completed).toBe(1);expect(await MemoryNodeDB.getById(node().id)).toBeDefined();
+ });
+ it('does not save an automatic transfer if the user turns it off while embedding is in flight',async()=>{
+  entry.autoShareStoryMemory=true;entry.archives[0].autoShareRecipientId=char.id;
+  entry.archives[0].reviewItems=[{id:'dated',content:'归家',storyDate:'2024-03-04'}];await DB.saveStoryTheater(entry);
+  vi.mocked(getEmbeddings).mockImplementationOnce(async()=>{await DB.saveStoryTheater({...entry,autoShareStoryMemory:false});return [new Float32Array([1,0])];});
+  const result=await shareAutomaticStoryBoxes({entry,userName:'用户',identityName:'小雨',llm,embedding});
+  expect(result).toHaveProperty('error');expect(await MemoryNodeDB.getById(node().id)).toBeUndefined();
+  expect(result.entry.autoShareStoryMemory).toBe(false);
+  const latest=(await DB.getStoryTheaters()).find(item=>item.id===entry.id)!;
+  expect(pendingAutomaticStoryBoxes(latest)).toEqual([]);expect(latest.archives[0].reviewItems![0].memoryConversions).toBeUndefined();
+ });
  it('转化只取选中的校对事件，回执不占用同批另一盒',async()=>{
   char.memoryPalaceEnabled=false;
   await DB.saveCharacter(char);

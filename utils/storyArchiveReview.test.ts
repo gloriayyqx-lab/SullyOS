@@ -6,7 +6,7 @@ import { DB } from './db';
 import { MemoryNodeDB, MemoryVectorDB } from './memoryPalace/db';
 import { getEmbeddings } from './memoryPalace/embedding';
 import { createStoryTheaterDraft, storyTheaterThreadId } from './storyTheater';
-import { archiveStoryManually, runStoryAutoArchive, saveStoryTheaterPreservingArchives } from './storyTheaterArchive';
+import { archiveStoryManually, runStoryAutoArchive, saveStoryTheaterPreservingArchives, unpackLatestStoryArchive } from './storyTheaterArchive';
 import { confirmStoryArchiveReview, discardStoryArchiveReview, prepareStoryArchiveReview, saveStoryArchiveReview } from './storyArchiveReview';
 import { updateStoryVectorMemory, deleteStoryVectorMemory, listStoryVectorMemories, storyVectorTimelineItems } from './storyTheaterVectorMemory';
 
@@ -49,6 +49,23 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('虚构分支归档前确认', () => {
+    it('自动共享复用归档草稿，按场景日期分开，为接收角色留回执位置且保留真实时间', async () => {
+        entry = {...entry, archiveReviewEnabled:false, autoShareStoryMemory:true, characterIds:['actor']};
+        await DB.saveStoryTheater(entry);
+        await addFloor('assistant','<scene_header><time>2025年2月3日 · 星期一 · 23:40</time></scene_header>见面');
+        await addFloor('assistant','<scene_header><time>2025年2月4日 · 星期二 · 00:20</time></scene_header>归家');
+        request.mockResolvedValueOnce(completion(JSON.stringify([{storyDate:'2025-02-03',content:'见面'},{storyDate:'2025-02-04',content:'归家'},{storyDate:'2025-03-01',content:'日期未确认'}])));
+        const draft = await generate();
+        expect(draft.autoShareRecipientId).toBe('actor');
+        expect(draft.items.map(item=>item.storyDate)).toEqual(['2025-02-03','2025-02-04','']);
+        const saved=await confirmStoryArchiveReview(entry.id,draft.id,draft.revision,draft.items);
+        expect(saved.archives[0].autoShareRecipientId).toBe('actor');
+        expect((await rows()).every(row=>row.timestamp===99&&row.metadata?.theaterAutoShareQueued)).toBe(true);
+        await unpackLatestStoryArchive(entry.id,draft.id);
+        const restored=await generate();
+        expect(restored.autoShareRecipientId).toBeUndefined();
+        expect((await confirmStoryArchiveReview(entry.id,restored.id,restored.revision,restored.items)).archives[0].autoShareRecipientId).toBeUndefined();
+    });
     it('只生成一次草稿；保留未完成编辑，按校对后的独立事件和故事日期归档', async () => {
         const draft = await generate();
         expect(JSON.parse(request.mock.calls[0][1].body).messages[1].content).toContain('剧情时间：永宁三年');

@@ -55,7 +55,7 @@ describe('虚构剧场的叙事日期', () => {
             branch: { rootId: entry.id, parentId: entry.id, name: '秘密分支', storyDate: '秘密日期', forkFloor: 1 } });
         await DB.saveStoryTheater({ ...entry, id: 'usage-real', archiveReviewEnabled: true, writesToCharacterMemory: true });
         expect(await readStoryTheaterUsage()).toEqual({
-            lines: before.lines + 1, branches: before.branches + 1, reviewEnabled: before.reviewEnabled + 1,
+            lines: before.lines + 1, branches: before.branches + 1, reviewEnabled: before.reviewEnabled + 1, autoShareEnabled: before.autoShareEnabled,
         });
     });
 });

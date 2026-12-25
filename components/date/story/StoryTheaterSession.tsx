@@ -15,7 +15,8 @@ import {
     unpackLatestStoryArchive,
 } from '../../../utils/storyTheaterArchive';
 import { trackEvent } from '../../../utils/analytics';
-import { prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
+import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
+import { autoShareRecipient } from '../../../utils/storyMemoryDates';
 import { storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
 import { MeetingGeneration } from '../../../utils/meetingGeneration';
@@ -97,6 +98,7 @@ interface Props {
     archiveError: string;
     onArchiveError: (entry: StoryTheaterEntry, reason: string) => void;
     onArchiveSaved: (entry: StoryTheaterEntry) => void;
+    onShareArchived: (entry: StoryTheaterEntry, batchId: string, progress?: (text: string) => void) => Promise<StoryTheaterEntry>;
     onEntryChange: (entry: StoryTheaterEntry) => Promise<void> | void;
 }
 
@@ -289,7 +291,7 @@ export const StoryOutput: React.FC<{ content: string; onChoose?: (text: string) 
     return reading ? <div><div className='meeting-prose'>{blocks.filter(block=>block.kind==='story').map((block,index)=><p key={index}>{block.text}</p>)}</div>{(blocks.some(block=>block.kind!=='story')||relationship)&&<details className='mt-5 text-slate-500'><summary className='cursor-pointer text-xs py-2'>场景与补充</summary>{rendered}</details>}</div> : rendered;
 };
 
-const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, onEdit, onOpenVectorMemory, onOpenArchives, onOpenTimeline, onOpenArchiveReview, archiveError, onArchiveError, onArchiveSaved, onEntryChange }) => {
+const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, onEdit, onOpenVectorMemory, onOpenArchives, onOpenTimeline, onOpenArchiveReview, archiveError, onArchiveError, onArchiveSaved, onShareArchived, onEntryChange }) => {
     const { characters, userProfile, apiConfig, memoryPalaceConfig, remoteVectorConfig, updateCharacter, addToast } = useOS();
     const threadId = storyTheaterThreadId(entry.id);
     const actors = useMemo(() => characters.filter(char => entry.characterIds.includes(char.id)), [characters, entry.characterIds]);
@@ -771,7 +773,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         let attemptedEntry = lastKnownEntry;
         let failureStage: '读取剧情' | '检查配置' | '提取或存储' = '读取剧情';
         try {
-            if (entry.archiveReviewEnabled) {
+            if (entry.archiveReviewEnabled || autoShareRecipient(entry)) {
                 const reviewApi = entry.archiveStrategy === 'vector'
                     ? resolveMemoryPalaceLlm(memoryPalaceConfig.lightLLM, apiConfig) : apiConfig;
                 setMemoryStatus('正在检查待校对的剧情…');
@@ -779,6 +781,15 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                 if (next?.pendingArchiveReview) {
                     onArchiveSaved(next);
                     onArchiveError(entry, '');
+                    if (!next.archiveReviewEnabled && autoShareRecipient(next)) {
+                        const draft = next.pendingArchiveReview;
+                        const saved = await confirmStoryArchiveReview(next.id, draft.id, draft.revision, draft.items);
+                        onArchiveSaved(saved);
+                        const shared = await onShareArchived(saved, draft.id, setMemoryStatus);
+                        onArchiveSaved(shared);
+                        await loadMessages();
+                        return shared;
+                    }
                     setNewReviewId(next.pendingArchiveReview.id);
                 }
                 return next;
@@ -827,8 +838,8 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             addToast(usedStrategy === 'summary' ? '旧正文已收进事件盒' : '旧正文已存入本剧情专属记忆', 'success');
             return next;
         } catch (error: any) {
-            if (attemptedEntry.archiveReviewEnabled || attemptedEntry.archiveStrategy === 'vector') failedArchiveThisTurn.current = true;
-            if (entry.archiveReviewEnabled) trackEvent('生成剧情校对草稿失败');
+            if (attemptedEntry.archiveReviewEnabled || attemptedEntry.archiveStrategy === 'vector' || autoShareRecipient(attemptedEntry)) failedArchiveThisTurn.current = true;
+            if (entry.archiveReviewEnabled || autoShareRecipient(entry)) trackEvent('生成剧情校对草稿失败');
             else if (attemptedEntry.archiveStrategy === 'vector') trackEvent('剧情独立向量归档失败', { 原因: failureStage });
             const reason = String(error?.message || error || '未能完成归档');
             if (attemptedEntry.archiveStrategy === 'vector') onArchiveError(attemptedEntry, reason);
@@ -839,7 +850,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             archiveLock.current = false;
             setMemoryStatus('');
         }
-    }, [addToast, apiConfig, entry, loadMessages, mask.name, memoryPalaceConfig, onArchiveError, onArchiveSaved, theaterCharMeta]);
+    }, [addToast, apiConfig, entry, loadMessages, mask.name, memoryPalaceConfig, onArchiveError, onArchiveSaved, onShareArchived, theaterCharMeta]);
 
     const send = useCallback(async (rerollTarget?: Message, continueRequested = false) => {
         if (sendLock.current || !canStart) return;
@@ -917,9 +928,10 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                 independentRecall(modelText, visibleHistory.slice(-8), promptEntry),
             ]));
             const summaries = storySummaryBoxes(promptEntry.archives).map((box, index) => `事件盒 ${index + 1}：${box.summary}`).join('\n\n');
+            const timeline = storyTimelinePrompt(promptEntry, current);
             const scenario = [
                 `### 当前剧情\n标题：${entry.title}\n前提：${entry.premise || '沿用已经发生的正文自然继续。'}`,
-                storyTimelinePrompt(promptEntry, current),
+                timeline,
                 summaries ? `### 常驻事件盒\n${summaries}` : '',
                 vectorRecall ? buildStoryArchiveMemoryEnvelope(vectorRecall) : '',
             ].filter(Boolean).join('\n\n');
@@ -943,6 +955,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                     compiled = compileStoryPreset({
                         preset: effectivePreset, userName: promptIdentityName, characterNames: actors.map(actor => actor.name),
                         historyMessages,
+                        storyClock: autoShareRecipient(promptEntry) ? { timeline } : undefined,
                         slots: {
                             actors: actorContext,
                             persona: [buildTheaterPersona(mask), maskMemoryContext].filter(Boolean).join('\n\n'),

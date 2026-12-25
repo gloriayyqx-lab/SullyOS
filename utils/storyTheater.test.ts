@@ -395,6 +395,61 @@ describe('剧情预设发送器', () => {
         expect(buildStoryPrefillInstruction(undefined)).toBeUndefined();
     });
 
+    describe('自动写入记忆的虚构时间协议', () => {
+        const timeline = '最近的剧情时间标记：2026-03-05 09:00';
+        const input = {
+            userName: '条条', characterNames: ['苏利'],
+            slots: { actors: '演员', persona: '用户', scenario: `剧情\n${timeline}`, worldBefore: '', worldAfter: '', history: '' },
+        };
+        const guardTitle = '### 虚构剧场时间（自动写入记忆）';
+        const countGuard = (result: ReturnType<typeof compileStoryPreset>) => result.messages.filter(message => message.content.includes(guardTitle)).length;
+
+        it('新建轻量预设无需修改，启用时仅补一份时间协议，不改变参数或预设', () => {
+            const blank = createBlankStoryPreset('新剧情预设', 1);
+            const snapshot = JSON.stringify(blank);
+            const ordinary = compileStoryPreset({ ...input, preset: blank });
+            const shared = compileStoryPreset({ ...input, preset: blank, storyClock: { timeline } });
+            expect(countGuard(ordinary)).toBe(0);
+            expect(countGuard(shared)).toBe(1);
+            expect(shared.messages).toEqual([...ordinary.messages, { role: 'system', content: expect.stringContaining('<time>YYYY-MM-DD HH:mm</time>\n<place>当前剧情地点</place>') }]);
+            expect(shared.settings).toEqual(ordinary.settings);
+            expect(shared.assistantPrefill).toBe(ordinary.assistantPrefill);
+            expect(shared.messages.filter(message => message.content.includes(timeline))).toHaveLength(1);
+            expect(JSON.stringify(blank)).toBe(snapshot);
+        });
+
+        it('内置场景条已启用时沿用原格式和预填充；关闭时补齐', () => {
+            const builtin = BUILTIN_NIGHT_SCREENING_PRESET;
+            const ordinary = compileStoryPreset({ ...input, preset: builtin });
+            const shared = compileStoryPreset({ ...input, preset: builtin, storyClock: { timeline } });
+            expect(shared).toEqual(ordinary);
+            const disabled = { ...builtin, document: { ...builtin.document, prompts: builtin.document.prompts.map(prompt => prompt.id === 'nmj-v3-scene-header' ? { ...prompt, enabled: false } : prompt) } };
+            expect(countGuard(compileStoryPreset({ ...input, preset: disabled, storyClock: { timeline } }))).toBe(1);
+        });
+
+        it('不依赖名称或预设 ID，仅识别启用的兼容日期格式；不把历史例子当作指令', () => {
+            const blank = createBlankStoryPreset('自定义', 1);
+            const custom = { id: 'custom-clock', name: '自定义时间', role: 'system' as const, enabled: true, content: '每轮第一行输出 <scene_header><time>YYYY-MM-DD HH:mm</time></scene_header>，再写正文。' };
+            const customPreset = { ...blank, document: { ...blank.document, prompts: [...blank.document.prompts, custom] } };
+            expect(countGuard(compileStoryPreset({ ...input, preset: customPreset, storyClock: { timeline } }))).toBe(0);
+            for (const prompt of [{ ...custom, enabled: false }, { ...custom, content: '<scene_header><time>HH:mm</time></scene_header>' }, { ...custom, role: 'assistant' as const }]) {
+                const modified = { ...blank, document: { ...blank.document, prompts: [...blank.document.prompts, prompt] } };
+                const result = compileStoryPreset({ ...input, preset: modified, storyClock: { timeline }, historyMessages: [{ role: 'assistant', content: '<scene_header><time>2026-03-05 09:00</time></scene_header>' }] });
+                expect(countGuard(result)).toBe(1);
+            }
+        });
+
+        it('缺少剧情槽位时仍发送时间锚，正文预填充改为场景条之后的起始文本', () => {
+            const ordinary = compileStoryPreset({ ...input, preset });
+            const shared = compileStoryPreset({ ...input, preset, storyClock: { timeline } });
+            expect(ordinary.assistantPrefill?.content).toBe('正文：');
+            expect(shared.assistantPrefill).toBeUndefined();
+            expect(shared.messages).toContainEqual({ role: 'system', content: timeline });
+            expect(shared.messages).toContainEqual({ role: 'system', content: expect.stringContaining('场景条之后按原预设以下列文本开始正文：\n正文：') });
+            expect(appendStoryUserTurn(shared.messages, '继续', shared.assistantPrefill, true).at(-1)).toEqual({ role: 'user', content: '继续' });
+        });
+    });
+
     it('内置幕后与余波已合为同一发送条目并确实进入最终消息', () => {
         const backstage = BUILTIN_NIGHT_SCREENING_PRESET.document.prompts.find(prompt => prompt.id === 'nmj-v48-backstage');
         const legacyDebts = BUILTIN_NIGHT_SCREENING_PRESET.document.prompts.find(prompt => prompt.id === 'nmj-v61-shot-debts');
@@ -565,6 +620,14 @@ describe('剧场输出展示解析', () => {
         expect(visible).toContain('表层反应：松了一口气');
         expect(visible).toContain('尚未偿还：真相未说');
         expect(visible).not.toMatch(/<\/?[a-z_]+/i);
+    });
+
+    it('轻量场景条可同时显示剧情时间与地点', () => {
+        const blocks = parseStoryDisplayBlocks('<scene_header>\n<time>2025-03-05 19:30</time>\n<place>香港·中环</place>\n</scene_header>\n正文');
+        expect(blocks.map(block => block.kind)).toEqual(['scene', 'story']);
+        expect(blocks[0].text).toContain('时间：2025-03-05 19:30');
+        expect(blocks[0].text).toContain('地点：香港·中环');
+        expect(blocks[1].text).toBe('正文');
     });
 
     it('未知或未闭合标签也不会原样暴露', () => {

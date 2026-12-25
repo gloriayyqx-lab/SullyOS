@@ -1,7 +1,7 @@
 import type { StoryArchiveReviewItem, StoryTheaterArchive } from '../types';
 
 /** Reviewed events may share a source range. Only the range is unpacked as a unit. */
-export type StorySummaryBox = StoryTheaterArchive & { batchId: string; reviewItemId?: string };
+export type StorySummaryBox = StoryTheaterArchive & { batchId: string; reviewItemId?: string; storyDate?: string };
 
 export function datedStoryEvent(item: StoryArchiveReviewItem): string {
     return item.storyDate ? '【' + item.storyDate + '】' + item.content : item.content;
@@ -21,6 +21,8 @@ export function storySummaryBoxes(archives: StoryTheaterArchive[]): StorySummary
                 strategy: 'summary', summary: datedStoryEvent(item), createdAt: archive.createdAt,
                 fromMessageId: archive.fromMessageId, toMessageId: archive.toMessageId, messageCount: archive.messageCount,
                 memoryConversions: item.memoryConversions,
+                storyDate: item.storyDate,
+                autoShareRecipientId: archive.autoShareRecipientId,
             });
         }
     }
