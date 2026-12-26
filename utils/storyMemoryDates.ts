@@ -45,6 +45,11 @@ export function autoShareRecipient(entry: Pick<StoryTheaterEntry, 'writesToChara
         && entry.characterIds?.length === 1 && entry.autoShareStoryMemory === true ? entry.characterIds[0] : undefined;
 }
 
+/** Display-only opt-in never grants permission to write character memory. */
+export function shouldInjectStorySceneHeader(entry: Pick<StoryTheaterEntry, 'writesToCharacterMemory' | 'branch' | 'archiveStrategy' | 'characterIds' | 'autoShareStoryMemory' | 'showStorySceneHeader'>): boolean {
+    return !entry.writesToCharacterMemory && (entry.showStorySceneHeader === true || !!autoShareRecipient(entry));
+}
+
 /** For unreviewed batches, never trust a model-invented calendar day. Coalesce
  * consecutive same-day events to limit conversion calls; unknown dates stay manual. */
 export function groupDatedStoryItems(items: StoryArchiveReviewItem[], knownDays: Set<string>): StoryArchiveReviewItem[] {

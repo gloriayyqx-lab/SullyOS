@@ -114,11 +114,15 @@ export function prepareStoryArchiveReview(entryId: string, apiSource: StoryArchi
         // Once a batch has been queued for automatic sharing, unpacking it must not
         // silently share a regenerated version again. Manual conversion is still possible.
         const eligible = recipient && !batch.some(row => row.metadata?.theaterAutoShareQueued) ? recipient : undefined;
-        const items = parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous, !!recipient, entry.archiveMaxTokens));
+        let unverifiedBatchCount = 0;
+        const allowUnverified = entry.archiveReviewEnabled && (trigger === 'manual' || entry.archiveStrategy === 'summary');
+        const items = parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous, !!recipient, entry.archiveMaxTokens,
+            allowUnverified ? () => { unverifiedBatchCount++; } : undefined));
         const days = new Set([...storyArchiveFloorTimes(entry, history, batch).values()].map(storyDateKey).filter(Boolean));
         const draft: StoryArchiveReviewDraft = {
             id: makeStoryTheaterId(), revision: 0, strategy: trigger === 'manual' ? 'summary' : entry.archiveStrategy,
             items: recipient ? groupDatedStoryItems(items, days) : items,
+            ...(unverifiedBatchCount ? { unverifiedBatchCount } : {}),
             ...(eligible ? { autoShareRecipientId: eligible } : {}),
             fromMessageId: batch[0].id, toMessageId: batch[batch.length - 1].id,
             messageCount: batch.length, sourceDigest: sourceDigest(batch, time),
@@ -167,7 +171,7 @@ async function matchesArchivedItems(archive: StoryTheaterArchive, threadId: stri
 }
 
 export function confirmStoryArchiveReview(entryId: string, draftId: string, revision: number, edited: StoryArchiveReviewItem[],
-    embedding?: EmbeddingConfig, remote?: RemoteVectorConfig): Promise<StoryTheaterEntry> {
+    embedding?: EmbeddingConfig, remote?: RemoteVectorConfig, acknowledgeUnverified = false): Promise<StoryTheaterEntry> {
     return withReviewLock(entryId, async () => {
         const entry = await freshEntry(entryId);
         const items = edited.map(item => ({ id: item.id, content: item.content.trim(), storyDate: item.storyDate.trim() }));
@@ -178,6 +182,7 @@ export function confirmStoryArchiveReview(entryId: string, draftId: string, revi
             throw new Error('这份草稿已归档，已存内容与本页不同。本页修改未写入，请重新读取本机记录');
         }
         const draft = requireDraft(entry, draftId, revision);
+        if (draft.unverifiedBatchCount && !acknowledgeUnverified) throw new Error('模型返回格式不完整，请核对全部对应原文并确认草稿完整性后归档');
         if (!items.length || items.some(item => !item.id || !item.content) || new Set(items.map(item => item.id)).size !== items.length) {
             throw new Error('请保留至少一条事件，并填写每一条的正文');
         }

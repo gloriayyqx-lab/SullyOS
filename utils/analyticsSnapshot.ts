@@ -550,13 +550,14 @@ function collectSARDialogueCounts(): Record<string, string> {
 }
 
 /** SAR 发布功能单独参与冷启动轮转，不加宽原有功能快照。 */
-export function collectSARFeatureFlags(api?: Partial<APIConfig>, storyReview?: boolean | null, storyAutoShare?: boolean | null): Record<string, string> {
+export function collectSARFeatureFlags(api?: Partial<APIConfig>, storyReview?: boolean | null, storyAutoShare?: boolean | null, storySceneHeader?: boolean | null): Record<string, string> {
     const input = loadChatInputPreferences();
     const sar = readSARClubState();
     return {
         // ── SAR / 输入习惯 / 周年赠礼：只上报固定状态 ──
         ...(storyReview === undefined ? {} : { 剧情归档前确认: storyReview === null ? '读取失败' : storyReview === true ? '开' : '关' }),
         ...(storyAutoShare === undefined ? {} : { 剧情自动写入: storyAutoShare === null ? '读取失败' : storyAutoShare === true ? '开' : '关' }),
+        ...(storySceneHeader === undefined ? {} : { 剧情独立场景条: storySceneHeader === null ? '读取失败' : storySceneHeader === true ? '开' : '关' }),
         豆包连续听: onOff((api?.companionSttProvider === 'settings' ? api.sttProvider : api?.companionSttProvider ?? api?.companionStt?.provider ?? api?.sttProvider) === 'doubao'),
         豆包电话听写: onOff(api?.sttProvider === 'doubao'),
         发送键生成: onOff(input.sendButtonGenerates),
@@ -574,7 +575,7 @@ export function collectSARFeatureFlags(api?: Partial<APIConfig>, storyReview?: b
 
 export async function collectSARAndStoryFlags(api?: Partial<APIConfig>) {
     const usage = await readStoryTheaterUsage().catch(error => { console.warn('[Analytics] 读取剧情设置失败', error); return null; });
-    return collectSARFeatureFlags(api, usage ? usage.reviewEnabled > 0 : null, usage ? usage.autoShareEnabled > 0 : null);
+    return collectSARFeatureFlags(api, usage ? usage.reviewEnabled > 0 : null, usage ? usage.autoShareEnabled > 0 : null, usage ? usage.sceneHeaderEnabled > 0 : null);
 }
 
 /** OSContext 手上有、这里读不到的那部分状态。 */

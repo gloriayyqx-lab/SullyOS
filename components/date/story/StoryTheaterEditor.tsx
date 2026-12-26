@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, DownloadSimple, LockSimple, UploadSimple, UserCircle } from '@phosphor-icons/react';
 import { DB } from '../../../utils/db';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
+import { autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
+import Switch from '../../os/Switch';
 import { DEFAULT_STORY_ARCHIVE_MAX_TOKENS, resolveStoryArchiveMaxTokens, storyTheaterThreadId } from '../../../utils/storyTheater';
 import TokenImg from '../../os/TokenImg';
 import type { CharacterProfile, StoryTheaterEntry, StoryTheaterMask, StoryTheaterPreset, UserProfile } from '../../../types';
@@ -170,6 +172,10 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                 <div className='mt-3 flex gap-2'><select value={preset?.id || ''} onChange={event => setDraft(current => ({ ...current, presetId: event.target.value, presetOverride: undefined, updatedAt: Date.now() }))} className='min-w-0 flex-1 px-3 py-3 rounded-xl bg-white border border-slate-200 text-xs'>{presets.map(item => <option key={item.id} value={item.id}>{item.id === preset?.id ? effectivePreset?.document.name || item.name : item.name}</option>)}</select><button onClick={() => fileInput.current?.click()} className='w-11 rounded-xl bg-white border border-slate-200 grid place-items-center'><UploadSimple size={18} /></button><button disabled={!preset} onClick={() => { if (effectivePreset) void downloadStoryPreset(effectivePreset); }} className='w-11 rounded-xl bg-white border border-slate-200 grid place-items-center disabled:opacity-30'><DownloadSimple size={18} /></button></div>
                 <input ref={fileInput} type='file' accept='.json,.png,application/json,image/png' className='hidden' onChange={async event => { const file = event.target.files?.[0]; event.currentTarget.value = ''; if (!file) return; const imported = await onImportPreset(file); if (imported) setDraft(current => ({ ...current, presetId: imported.id, presetOverride: undefined, updatedAt: Date.now() })); }} />
                 {preset && <div className='mt-3 flex items-center justify-between'><span className='text-[10px] text-slate-500'>启用 {presetStats.enabled}/{presetStats.total} 条 · 按当前顺序与插入位置发送</span><button onClick={() => onEditPreset(preset, draft)} className='text-[10px] font-bold text-violet-600'>打开制作器</button></div>}
+                {!draft.writesToCharacterMemory && <div className='mt-5 pt-4 border-t border-slate-200 flex items-start justify-between gap-5'>
+                    <div><div className='text-sm font-semibold'>显示剧情时间与地点</div><p className='mt-1 text-[10px] leading-5 text-slate-500'>{autoShareRecipient(draft) ? '自动写入角色记忆已启用，需保留场景条。关闭自动写入后可独立调整。' : '续写时自动补充顶部场景条，不写入角色记忆；关闭时沿用预设原有格式。'}</p></div>
+                    <Switch aria-label='显示剧情时间与地点' checked={shouldInjectStorySceneHeader(draft)} disabled={!!autoShareRecipient(draft)} onChange={value => update('showStorySceneHeader', value)} />
+                </div>}
                 <div className='mt-5 pt-4 border-t border-slate-200'>
                     <div className='flex items-start justify-between gap-5'>
                         <div><div className='text-sm font-semibold'>不发送高级采样参数</div><p className='mt-1 text-[10px] leading-5 text-slate-500'>默认关闭。仅当接口不接受这些字段时开启；开启后不发送 top_p、frequency_penalty 和 presence_penalty。</p></div>

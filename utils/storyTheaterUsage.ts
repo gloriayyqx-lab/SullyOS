@@ -6,7 +6,7 @@ import { DEFAULT_STORY_ARCHIVE_MAX_TOKENS, resolveStoryArchiveMaxTokens } from '
 /** Count settings in this space without retaining story text, drafts or identities. */
 export async function readStoryTheaterUsage() {
     const db = await openDB();
-    const counts = { lines: 0, branches: 0, reviewEnabled: 0, autoShareEnabled: 0, summaryMemoryApi: 0, customSummaryBudget: 0 };
+    const counts = { lines: 0, branches: 0, reviewEnabled: 0, autoShareEnabled: 0, sceneHeaderEnabled: 0, summaryMemoryApi: 0, customSummaryBudget: 0 };
     if (!db.objectStoreNames.contains('story_theaters')) return counts;
     return new Promise<typeof counts>((resolve, reject) => {
         const tx = db.transaction('story_theaters', 'readonly');
@@ -23,6 +23,7 @@ export async function readStoryTheaterUsage() {
                 if (entry.branch?.parentId) counts.branches++;
                 if (entry.archiveReviewEnabled === true) counts.reviewEnabled++;
                 if (autoShareRecipient(entry)) counts.autoShareEnabled++;
+                if (entry.showStorySceneHeader === true) counts.sceneHeaderEnabled++;
                 if (entry.archiveUseMemoryApi === true) counts.summaryMemoryApi++;
                 if (resolveStoryArchiveMaxTokens(entry.archiveMaxTokens) !== DEFAULT_STORY_ARCHIVE_MAX_TOKENS) counts.customSummaryBudget++;
             }

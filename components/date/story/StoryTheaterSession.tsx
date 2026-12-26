@@ -17,7 +17,7 @@ import {
 } from '../../../utils/storyTheaterArchive';
 import { trackEvent } from '../../../utils/analytics';
 import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
-import { autoShareRecipient } from '../../../utils/storyMemoryDates';
+import { autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
 import { storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
 import { MeetingGeneration } from '../../../utils/meetingGeneration';
@@ -768,9 +768,13 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         await loadMessages().catch(error => console.warn('[StoryTheater] 楼层刷新失败', error));
     }, [apiConfig, entry.writesToCharacterMemory, loadMessages, mask.name, memoryActors, memoryPalaceConfig]);
 
-    const archiveIfNeeded = useCallback(async (lastKnownEntry = entry): Promise<StoryTheaterEntry | null> => {
+    const archiveIfNeeded = useCallback(async (lastKnownEntry = entry, explicitRetry = false): Promise<StoryTheaterEntry | null> => {
         if (entry.writesToCharacterMemory || entry.archiveMode === 'manual' || archiveLock.current) return null;
         if (lastKnownEntry.pendingArchiveReview || failedArchiveThisTurn.current) return null;
+        // A review failure stays paused while this theater's failure state exists.
+        // Continuing the story must not resubmit the same paid extraction every turn.
+        if (!explicitRetry && archiveError && lastKnownEntry.archiveStrategy === 'summary'
+            && (lastKnownEntry.archiveReviewEnabled || autoShareRecipient(lastKnownEntry))) return null;
         archiveLock.current = true;
         let attemptedEntry = lastKnownEntry;
         let failureStage: '读取剧情' | '检查配置' | '提取或存储' = '读取剧情';
@@ -781,7 +785,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                 if (next?.pendingArchiveReview) {
                     onArchiveSaved(next);
                     onArchiveError(entry, '');
-                    if (!next.archiveReviewEnabled && autoShareRecipient(next)) {
+                    if (!next.archiveReviewEnabled && autoShareRecipient(next) && !next.pendingArchiveReview.unverifiedBatchCount) {
                         const draft = next.pendingArchiveReview;
                         const saved = await confirmStoryArchiveReview(next.id, draft.id, draft.revision, draft.items);
                         onArchiveSaved(saved);
@@ -843,7 +847,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             if (entry.archiveReviewEnabled || autoShareRecipient(entry)) trackEvent('生成剧情校对草稿失败');
             else if (attemptedEntry.archiveStrategy === 'vector') trackEvent('剧情独立向量归档失败', { 原因: failureStage });
             const reason = String(error?.message || error || '未能完成归档');
-            if (attemptedEntry.archiveStrategy === 'vector') onArchiveError(attemptedEntry, reason);
+            if (attemptedEntry.archiveStrategy === 'vector' || attemptedEntry.archiveReviewEnabled || autoShareRecipient(attemptedEntry)) onArchiveError(attemptedEntry, reason);
             console.error('[StoryTheater] archive failed', error);
             addToast(`「${attemptedEntry.title}」归档失败：${reason}`, 'error');
             return null;
@@ -851,7 +855,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             archiveLock.current = false;
             setMemoryStatus('');
         }
-    }, [addToast, apiConfig, entry, loadMessages, mask.name, memoryPalaceConfig, onArchiveError, onArchiveSaved, onShareArchived, theaterCharMeta]);
+    }, [addToast, apiConfig, archiveError, entry, loadMessages, mask.name, memoryPalaceConfig, onArchiveError, onArchiveSaved, onShareArchived, theaterCharMeta]);
 
     const send = useCallback(async (rerollTarget?: Message, continueRequested = false) => {
         if (sendLock.current || !canStart) return;
@@ -953,7 +957,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                     compiled = compileStoryPreset({
                         preset: effectivePreset, userName: promptIdentityName, characterNames: actors.map(actor => actor.name),
                         historyMessages,
-                        storyClock: autoShareRecipient(promptEntry) ? { timeline } : undefined,
+                        storyClock: shouldInjectStorySceneHeader(promptEntry) ? { timeline } : undefined,
                         slots: {
                             actors: actorContext,
                             persona: [buildTheaterPersona(mask), maskMemoryContext].filter(Boolean).join('\n\n'),
@@ -1065,12 +1069,18 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
     const vectorBatchReady = vectorArchiveDue && selectStoryArchiveBatch(
         messages.filter(message => !message.metadata?.theaterArchived), entry.archiveAfter, entry.archiveKeepRecent ?? 5,
     ).length > 0;
+    const reviewArchivePaused = !!archiveError && historyState === 'ready' && !entry.writesToCharacterMemory
+        && entry.archiveMode !== 'manual' && entry.archiveStrategy === 'summary' && !entry.pendingArchiveReview
+        && (!!entry.archiveReviewEnabled || !!autoShareRecipient(entry));
+    const reviewRetryReady = reviewArchivePaused && selectStoryArchiveBatch(
+        messages.filter(message => !message.metadata?.theaterArchived), entry.archiveAfter, entry.archiveKeepRecent ?? 5,
+    ).length > 0;
     const archiveNow = () => {
-        if (!vectorBatchReady || sessionBusy || sendLock.current || archiveLock.current) return;
-        trackEvent('手动触发剧情向量归档', { 入口: archiveError ? '重试归档' : '立即归档' });
+        if ((!vectorBatchReady && !reviewRetryReady) || sessionBusy || sendLock.current || archiveLock.current) return;
+        if (vectorBatchReady) trackEvent('手动触发剧情向量归档', { 入口: archiveError ? '重试归档' : '立即归档' });
         failedArchiveThisTurn.current = false;
         setMemoryStatus('正在检查待归档的剧情…');
-        void archiveIfNeeded();
+        void archiveIfNeeded(entry, true);
     };
     const confirmReroll = useCallback(async (target: Message) => {
         if (sendLock.current) return;
@@ -1198,6 +1208,10 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                     {vectorBatchReady && <button type='button' disabled={sessionBusy} onClick={archiveNow} className='min-h-11 shrink-0 text-xs font-semibold text-violet-700 disabled:opacity-40'>
                         {archiveError ? '重试归档' : '立即归档'}
                     </button>}
+                </div>}
+                {reviewArchivePaused && !memoryStatus && <div className='meeting-story-note mb-2 flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-1.5'>
+                    <span className='meeting-story-label max-h-[20vh] min-w-0 flex-1 overflow-y-auto break-words text-xs leading-5' role='alert'>事件盒提取失败，原文已保留，已暂停自动重试。{archiveError}</span>
+                    {reviewRetryReady && <button type='button' disabled={sessionBusy} onClick={archiveNow} className='min-h-11 shrink-0 text-xs font-semibold text-violet-700 disabled:opacity-40'>重试归档</button>}
                 </div>}
                 {memoryStatus && <div className='mb-2 flex items-center gap-2 text-[10px] text-violet-600'><SpinnerGap size={13} className='animate-spin' />{memoryStatus}</div>}
                 {!sending && !memoryStatus && !input.trim() && pendingRetryInput && <div className='mb-2 text-[10px] text-violet-600'>上次续写可能中断了，点击推进即可继续</div>}

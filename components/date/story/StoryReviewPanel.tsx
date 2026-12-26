@@ -66,13 +66,16 @@ export default function StoryReviewPanel({ entry, draft, onClose, onShareArchive
             if (action === 'discard' && !await requestConfirm({
                 title: '放弃这份归档草稿？', message: '已经修改的草稿会删除，原文仍为未归档，可再次提取。', confirmText: '放弃草稿', variant: 'danger',
             })) return;
+            if (action === 'confirm' && draft.unverifiedBatchCount && !await requestConfirm({
+                title: '已核对全部剧情原文？', message: '模型未完整遵守事件格式，草稿可能遗漏事件。请先补齐遗漏、拆分事件并核对日期；确认后，本批全部原文将标为已归档。' + (draft.autoShareRecipientId ? '符合条件的日期记忆将自动写入角色记忆。' : ''), confirmText: '已核对，确认归档', variant: 'warning',
+            })) return;
             if (action === 'back' && items === draft.items) { onClose(); return; }
             let next: StoryTheaterEntry;
             if (action === 'back') {
                 next = await saveStoryArchiveReview(entry.id, draft.id, draft.revision, items);
                 addToast('这份归档草稿已保存', 'success');
             } else if (action === 'confirm') {
-                next = await confirmStoryArchiveReview(entry.id, draft.id, draft.revision, items, memoryPalaceConfig.embedding, remoteVectorConfig);
+                next = await confirmStoryArchiveReview(entry.id, draft.id, draft.revision, items, memoryPalaceConfig.embedding, remoteVectorConfig, !!draft.unverifiedBatchCount);
                 trackEvent('确认剧情归档', { 结果: '成功' });
                 addToast(draft.strategy === 'vector' ? '记忆已存入本分支，可在续写时召回' : '记忆已收进本分支的事件盒', 'success');
                 if (onShareArchived) next = await onShareArchived(next, draft.id);
@@ -113,6 +116,7 @@ export default function StoryReviewPanel({ entry, draft, onClose, onShareArchive
         <main className="story-page-scroll min-h-0 flex-1 overflow-y-auto px-5">
             <div className="mx-auto max-w-xl pb-6">
                 <p className="py-4 text-xs leading-6 text-slate-600">{draft.strategy === 'vector' ? '确认后，每条记忆都会写入本分支的独立向量分区。' : '确认后，这些记忆会写入本分支的事件盒。'}返回可保留草稿。</p>
+                {!!draft.unverifiedBatchCount && <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-900">{draft.unverifiedBatchCount} 批返回格式不完整，已保留模型正文供校对，尚未归档。请核对原文，补足遗漏事件、拆分并填写准确日期。未填写日期的记忆不会自动写入角色日常记忆。</p>}
                 <fieldset disabled={busy} className="min-w-0 border-t border-slate-200">
                     {items.map((item, index) => <section key={item.id} className="border-b border-slate-200 py-4">
                         <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">记忆 {index + 1}</h3>

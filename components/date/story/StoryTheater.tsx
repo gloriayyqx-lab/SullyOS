@@ -288,7 +288,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
                 });
                 if (!next?.pendingArchiveReview) throw new Error('当前没有可确认的归档草稿。');
                 reflectEntry(next);
-                if (!next.archiveReviewEnabled && autoShareRecipient(next)) {
+                if (!next.archiveReviewEnabled && autoShareRecipient(next) && !next.pendingArchiveReview.unverifiedBatchCount) {
                     const review = next.pendingArchiveReview;
                     const archived = await confirmStoryArchiveReview(next.id, review.id, review.revision, review.items);
                     reflectEntry(archived);

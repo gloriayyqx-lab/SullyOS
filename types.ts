@@ -2537,6 +2537,8 @@ export interface StoryArchiveReviewDraft {
     toMessageId: number;
     messageCount: number;
     sourceDigest: string;
+    /** A normal-stop reply did not conform to the event protocol. Explicit review is required. */
+    unverifiedBatchCount?: number;
     /** Recipient fixed when preparing a dated batch; absent in older drafts. */
     autoShareRecipientId?: string;
 }
@@ -2627,6 +2629,8 @@ export interface StoryTheaterEntry {
     archiveMaxTokens?: number;
     /** Opt-in: dated event boxes, not live message mirrors. */
     autoShareStoryMemory?: boolean;
+    /** Opt-in fictional scene time/place header, independent of memory sharing. */
+    showStorySceneHeader?: boolean;
     pendingArchiveReview?: StoryArchiveReviewDraft;
     archiveStrategy: StoryTheaterArchiveStrategy;
     archives: StoryTheaterArchive[];

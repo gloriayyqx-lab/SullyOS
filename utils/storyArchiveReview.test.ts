@@ -49,10 +49,82 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('虚构分支归档前确认', () => {
+    it('accepts a complete line-based event list with unescaped quotes and preserves dates and order', async () => {
+        request.mockResolvedValueOnce(completion('【事件清单开始】\n永宁三年｜师兄说"还给你"，把玉佩交还给她。\n未注明｜两人约好再见｜但尚未定时间。\n【事件清单结束】'));
+        const draft = await generate();
+        expect(draft.items.map(({storyDate,content}) => ({storyDate,content}))).toEqual([
+            {storyDate:'永宁三年',content:'师兄说"还给你"，把玉佩交还给她。'},
+            {storyDate:'',content:'两人约好再见｜但尚未定时间。'},
+        ]);
+        const prompt = JSON.parse(request.mock.calls[0][1].body).messages[0].content;
+        expect(prompt).toContain('【事件清单结束】');
+        expect(prompt).toContain('不输出 JSON');
+        expect(request).toHaveBeenCalledTimes(1);
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+    });
+    it('rejects a list without an end marker, malformed rows, or explicit length cutoff when unattended sharing is enabled', async () => {
+        entry = {...entry, archiveReviewEnabled:false, autoShareStoryMemory:true, characterIds:['actor']};
+        await DB.saveStoryTheater(entry);
+        const start = '【事件清单开始】\n永宁三年｜师兄还玉。';
+        request.mockResolvedValueOnce(completion(start))
+            .mockResolvedValueOnce(completion(start+'\n坏行\n【事件清单结束】'))
+            .mockResolvedValueOnce(completion(start+'\n【事件清单结束】','length'));
+        await expect(generate()).rejects.toThrow('结束状态 stop');
+        await expect(generate()).rejects.toThrow('完整');
+        await expect(generate()).rejects.toThrow('上限');
+        expect((await current()).pendingArchiveReview).toBeUndefined();
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        expect(request).toHaveBeenCalledTimes(3);
+    });
+    it('keeps normal-stop malformed prose in a review-only draft, without guessing dates or making a paid retry', async () => {
+        entry = {...entry, autoShareStoryMemory:true, characterIds:['actor']};
+        await DB.saveStoryTheater(entry);
+        const raw = '师兄还了玉佩。\n随后两人约定第二天再见，但尚未确定地点。';
+        request.mockResolvedValueOnce(completion(raw));
+        const draft = await generate();
+        expect(draft.unverifiedBatchCount).toBe(1);
+        expect(draft.items).toEqual([expect.objectContaining({content:raw,storyDate:''})]);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        await expect(confirmStoryArchiveReview(entry.id,draft.id,draft.revision,draft.items)).rejects.toThrow('核对');
+        const saved = await confirmStoryArchiveReview(entry.id,draft.id,draft.revision,draft.items,undefined,undefined,true);
+        expect(saved.archives[0].reviewItems?.[0].storyDate).toBe('');
+    });
+    it('recovers explicit dated lines lacking a marker, but requires acknowledgement and retains that warning in backups', async () => {
+        const first = (await rows())[0];
+        await DB.updateMessageMetadata(first.id, meta => ({...meta, theaterStoryDate:'2025-02-03 19:30'}));
+        entry = {...entry, autoShareStoryMemory:true, characterIds:['actor']};
+        await DB.saveStoryTheater(entry);
+        request.mockResolvedValueOnce(completion('1. 2025-02-03 19:30｜师兄还玉。\n2. 未注明|两人约好再见。'));
+        const draft = await generate();
+        expect(draft.unverifiedBatchCount).toBe(1);
+        expect(draft.items.map(({storyDate,content})=>({storyDate,content}))).toEqual([{storyDate:'2025-02-03',content:'19:30，师兄还玉。'},{storyDate:'',content:'两人约好再见。'}]);
+        const zip = new JSZip();
+        const manifest = await writeV2Backup(zip as any,{storyTheaters:[await current()]},{mode:'full'});
+        const restored = (await assembleV2Backup(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})) as any,manifest)).storyTheaters![0];
+        expect(restored.pendingArchiveReview?.unverifiedBatchCount).toBe(1);
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        expect(request).toHaveBeenCalledTimes(1);
+    });
+    it('uses the complete line protocol for automatic event boxes with review and daily-memory sharing both enabled', async () => {
+        entry = {...entry, archiveMode:'auto', archiveAfter:4, archiveKeepRecent:2, autoShareStoryMemory:true, characterIds:['actor']};
+        await DB.saveStoryTheater(entry);
+        const first = (await rows())[0];
+        await DB.updateMessageMetadata(first.id, meta => ({...meta, theaterStoryDate:'2025-02-03 19:30'}));
+        await addFloor('user','明天再来');
+        await addFloor('assistant','师兄点头');
+        request.mockResolvedValueOnce(completion('【事件清单开始】\n2025-02-03｜19:30，师兄将玉佩还给她。\n【事件清单结束】'));
+        const draft = await generate();
+        expect(draft.autoShareRecipientId).toBe('actor');
+        expect(draft.items[0]).toMatchObject({storyDate:'2025-02-03',content:'19:30，师兄将玉佩还给她。'});
+        expect(draft.messageCount).toBe(2);
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        expect(request).toHaveBeenCalledTimes(1);
+    });
     it('validates every long-story batch before saving a single review draft or archive flag', async () => {
         await addFloor('user', '第二次推进');
         await addFloor('assistant', '乙'.repeat(25000));
-        request.mockResolvedValueOnce(completion(JSON.stringify(proposal))).mockResolvedValueOnce(completion('[{"storyDate":"永宁三年","content":"未完成'));
+        request.mockResolvedValueOnce(completion('【事件清单开始】\n永宁三年｜师兄还玉。\n【事件清单结束】')).mockResolvedValueOnce(completion('[{"storyDate":"永宁三年","content":"未完成','length'));
         await expect(generate()).rejects.toThrow('第 2/2 批失败');
         expect((await current()).pendingArchiveReview).toBeUndefined();
         expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
@@ -76,7 +148,7 @@ describe('虚构分支归档前确认', () => {
         await DB.saveStoryTheater(entry);
         await addFloor('assistant','<scene_header><time>2025年2月3日 · 星期一 · 23:40</time></scene_header>见面');
         await addFloor('assistant','<scene_header><time>2025年2月4日 · 星期二 · 00:20</time></scene_header>归家');
-        request.mockResolvedValueOnce(completion(JSON.stringify([{storyDate:'2025-02-03',content:'见面'},{storyDate:'2025-02-04',content:'归家'},{storyDate:'2025-03-01',content:'日期未确认'}])));
+        request.mockResolvedValueOnce(completion('【事件清单开始】\n2025-02-03｜见面\n2025-02-04｜归家\n2025-03-01｜日期未确认\n【事件清单结束】'));
         const draft = await generate();
         expect(draft.autoShareRecipientId).toBe('actor');
         expect(draft.items.map(item=>item.storyDate)).toEqual(['2025-02-03','2025-02-04','']);

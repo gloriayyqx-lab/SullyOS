@@ -55,7 +55,10 @@ const floors = (entry: StoryTheaterEntry) => DB.getMessagesByCharId(storyTheater
 describe('fictional story branches', () => {
     it('forks a historical floor with only complete prefix summaries and vectors; a partial box remains original text', async () => {
         const { entry, ids } = await seed();
+        await saveStoryTheaterPreservingArchives({ ...entry, showStorySceneHeader: true, autoShareStoryMemory: true, characterIds: ['actor'] });
         const fork = await forkStoryBranch({ entryId: entry.id, afterMessageId: ids[4], name: '梦境' });
+        expect(fork.showStorySceneHeader).toBe(true);
+        expect(fork.autoShareStoryMemory).toBe(false);
         const rows = await floors(fork);
         expect(fork.branch).toMatchObject({ parentId: entry.id, rootId: entry.id, forkFloor: 5, storyDate: '上元节' });
         expect(rows.map(row => row.content)).toEqual(['1', '2', '3', '4', '5']);

@@ -201,6 +201,7 @@ export const createStoryTheaterDraft = (now: number = Date.now()): StoryTheaterE
     writesToCharacterMemory: false,
     characterMemoryDates: {},
     carryCharacterMemory: false,
+    showStorySceneHeader: false,
     characterContextLimits: {},
     archiveAfter: 40,
     archiveKeepRecent: 5,
@@ -233,6 +234,7 @@ export const normalizeStoryTheater = (entry: StoryTheaterEntry): StoryTheaterEnt
         characterIds: Array.isArray(entry.characterIds) ? entry.characterIds.filter(Boolean) : [],
         writesToCharacterMemory,
         autoShareStoryMemory: !writesToCharacterMemory && !entry.branch && entry.archiveStrategy !== 'vector' && entry.characterIds?.length === 1 && entry.autoShareStoryMemory === true,
+        showStorySceneHeader: entry.showStorySceneHeader === true,
         characterMemoryDates: entry.characterMemoryDates || {},
         carryCharacterMemory: writesToCharacterMemory ? true : entry.carryCharacterMemory === true,
         characterContextLimits: entry.characterContextLimits || {},
@@ -1038,16 +1040,18 @@ const pushPromptMessage = (messages: StoryApiMessage[], role: StoryApiRole, cont
 
 /** Only count enabled, actually sent preset instructions, not historical examples
  * or role-card/worldbook text that happens to mention the protocol. */
-const hasStoryClockFormat = (content: string): boolean => {
+const storyClockFormat = (content: string): { clock: boolean; place: boolean } => {
+    let clock = false, place = false;
     for (const scene of content.matchAll(/<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/gi)) {
         const time = /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(scene[1])?.[1]?.trim();
-        if (time && (storyDateKey(time) || /\bYYYY(?:年|-)(?:M{1,2})(?:月|-)(?:D{1,2})(?:日)?/i.test(time))) return true;
+        if (time && (storyDateKey(time) || /\bYYYY(?:年|-)(?:M{1,2})(?:月|-)(?:D{1,2})(?:日)?/i.test(time))) clock = true;
+        if (/<place\b[^>]*>[\s\S]*?<\/place\s*>/i.test(scene[1])) place = true;
     }
-    return false;
+    return { clock, place };
 };
 
 const STORY_CLOCK_OUTPUT_GUARD = [
-    '### 虚构剧场时间（自动写入记忆）',
+    '### 虚构剧场场景条（时间与地点）',
     '每次正篇回复最顶部只输出一个当前场景条，不用代码块，再按原预设写正文：',
     '<scene_header>\n<time>YYYY-MM-DD HH:mm</time>\n<place>当前剧情地点</place>\n</scene_header>',
     '- 把占位符替换为剧情中实际的完整公历年月日、24 小时时分与当前场景地点。地点承接本剧情已经确立的现场，随人物移动或转场更新；写到足以区分具体现场，不使用设备定位。原预设如有局面或其他场景条字段，保留在同一个场景条；正文人称、文风、篇幅及其他输出格式均沿用原预设。',
@@ -1061,7 +1065,7 @@ export const compileStoryPreset = (input: {
     historyMessages?: StoryApiMessage[];
     userName: string;
     characterNames: string[];
-    /** Provided only for an eligible fictional mainline with automatic memory sharing. */
+    /** Provided for opted-in fictional stories or eligible automatic memory sharing. */
     storyClock?: { timeline: string };
 }): { messages: StoryApiMessage[]; settings: StoryGenerationSettings; assistantPrefill?: StoryApiMessage } => {
     const { preset, slots, userName, characterNames } = input;
@@ -1083,6 +1087,7 @@ export const compileStoryPreset = (input: {
     // 角色资料始终使用一份完整的沙盒上下文。
     const injectedMarkers = new Set<string>();
     let hasPresetStoryClock = false;
+    let hasPresetStoryPlace = false;
     for (let index = 0; index < document.prompts.length; index += 1) {
         const prompt = document.prompts[index];
         if (
@@ -1114,7 +1119,11 @@ export const compileStoryPreset = (input: {
         }
         if (!raw.trim()) continue;
         pushPromptMessage(messages, prompt.role, macroReplace(raw, userName, characterNames));
-        if (input.storyClock && !hasPresetStoryClock && !prompt.marker && prompt.role !== 'assistant' && hasStoryClockFormat(raw)) hasPresetStoryClock = true;
+        if (input.storyClock && !prompt.marker && prompt.role !== 'assistant') {
+            const format = storyClockFormat(raw);
+            hasPresetStoryClock ||= format.clock;
+            hasPresetStoryPlace ||= format.place;
+        }
     }
 
     // 兼容没有任何原生槽位的旧自定义预设，确保角色设定前世界书不会静默丢失。
@@ -1126,6 +1135,7 @@ export const compileStoryPreset = (input: {
     let assistantPrefill = prefill ? { role: 'assistant' as const, content: macroReplace(prefill, userName, characterNames) } : undefined;
     if (input.storyClock) {
         if (!hasPresetStoryClock) pushPromptMessage(messages, 'system', STORY_CLOCK_OUTPUT_GUARD);
+        else if (!hasPresetStoryPlace) pushPromptMessage(messages, 'system', '在原预设的同一个顶部 <scene_header> 场景条内补充 <place>当前剧情地点</place>，使用实际剧情现场，随转场更新，不使用设备定位。不要另起场景条，原预设其他字段与正文格式不变。');
         // Imported presets can omit the scenario slot. Keep the last fictional
         // time anchor available without requiring the user to edit that preset.
         if (!injectedMarkers.has('scenario')) pushPromptMessage(messages, 'system', input.storyClock.timeline);

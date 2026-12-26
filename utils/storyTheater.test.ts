@@ -1,4 +1,5 @@
 import { ContextBuilder } from './context';
+import { autoShareRecipient, shouldInjectStorySceneHeader } from './storyMemoryDates';
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, Message, StoryTheaterPreset, UserProfile } from '../types';
 import { STORY_PRESET_SIMPLE_CHOICES } from '../components/date/story/StoryPresetMaker';
@@ -449,7 +450,7 @@ describe('剧情预设发送器', () => {
             userName: '条条', characterNames: ['苏利'],
             slots: { actors: '演员', persona: '用户', scenario: `剧情\n${timeline}`, worldBefore: '', worldAfter: '', history: '' },
         };
-        const guardTitle = '### 虚构剧场时间（自动写入记忆）';
+        const guardTitle = '### 虚构剧场场景条（时间与地点）';
         const countGuard = (result: ReturnType<typeof compileStoryPreset>) => result.messages.filter(message => message.content.includes(guardTitle)).length;
 
         it('新建轻量预设无需修改，启用时仅补一份时间协议，不改变参数或预设', () => {
@@ -466,6 +467,22 @@ describe('剧情预设发送器', () => {
             expect(JSON.stringify(blank)).toBe(snapshot);
         });
 
+        it('独立场景条使用相同的编译链路但不开启角色记忆写入，兼容旧档、分支和向量归档', () => {
+            const blank = createBlankStoryPreset('轻量预设', 1);
+            const old = { ...createStoryTheaterDraft(1), characterIds: ['actor'], showStorySceneHeader: undefined };
+            const isolated = normalizeStoryTheater({ ...old, showStorySceneHeader: true });
+            const compile = (entry: typeof isolated) => compileStoryPreset({ ...input, preset: blank, storyClock: shouldInjectStorySceneHeader(entry) ? { timeline } : undefined });
+            expect(countGuard(compile(old))).toBe(0);
+            expect(countGuard(compile(isolated))).toBe(1);
+            expect(autoShareRecipient(isolated)).toBeUndefined();
+            expect(isolated.carryCharacterMemory).toBe(false);
+            expect(countGuard(compile({ ...isolated, archiveStrategy: 'vector' }))).toBe(1);
+            expect(countGuard(compile({ ...isolated, branch: { rootId: 'root', parentId: 'root', name: '支线', forkFloor: 1 } }))).toBe(1);
+            expect(countGuard(compile({ ...isolated, writesToCharacterMemory: true }))).toBe(0);
+            expect(countGuard(compile({ ...old, autoShareStoryMemory: true }))).toBe(1);
+            expect(countGuard(compile({ ...isolated, showStorySceneHeader: false }))).toBe(0);
+        });
+
         it('内置场景条已启用时沿用原格式和预填充；关闭时补齐', () => {
             const builtin = BUILTIN_NIGHT_SCREENING_PRESET;
             const ordinary = compileStoryPreset({ ...input, preset: builtin });
@@ -479,7 +496,11 @@ describe('剧情预设发送器', () => {
             const blank = createBlankStoryPreset('自定义', 1);
             const custom = { id: 'custom-clock', name: '自定义时间', role: 'system' as const, enabled: true, content: '每轮第一行输出 <scene_header><time>YYYY-MM-DD HH:mm</time></scene_header>，再写正文。' };
             const customPreset = { ...blank, document: { ...blank.document, prompts: [...blank.document.prompts, custom] } };
-            expect(countGuard(compileStoryPreset({ ...input, preset: customPreset, storyClock: { timeline } }))).toBe(0);
+            const compiled = compileStoryPreset({ ...input, preset: customPreset, storyClock: { timeline } });
+            expect(countGuard(compiled)).toBe(0);
+            expect(compiled.messages.filter(message => message.content.includes('补充 <place>当前剧情地点</place>'))).toHaveLength(1);
+            const withPlace = { ...customPreset, document: { ...customPreset.document, prompts: [...blank.document.prompts, { ...custom, content: custom.content.replace('</scene_header>', '<place>当前地点</place></scene_header>') }] } };
+            expect(compileStoryPreset({ ...input, preset: withPlace, storyClock: { timeline } })).toEqual(compileStoryPreset({ ...input, preset: withPlace }));
             for (const prompt of [{ ...custom, enabled: false }, { ...custom, content: '<scene_header><time>HH:mm</time></scene_header>' }, { ...custom, role: 'assistant' as const }]) {
                 const modified = { ...blank, document: { ...blank.document, prompts: [...blank.document.prompts, prompt] } };
                 const result = compileStoryPreset({ ...input, preset: modified, storyClock: { timeline }, historyMessages: [{ role: 'assistant', content: '<scene_header><time>2026-03-05 09:00</time></scene_header>' }] });

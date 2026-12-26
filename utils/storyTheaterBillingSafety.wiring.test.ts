@@ -18,6 +18,15 @@ const sliceBetween = (source: string, startAnchor: string, endAnchor: string): s
 };
 
 describe('story theater billing safety wiring', () => {
+    it('pauses failed event-box review extraction across turns and offers an explicit retry', () => {
+        const archiveSource = sliceBetween(storySource, 'const archiveIfNeeded = useCallback', 'const send = useCallback');
+        expect(archiveSource).toContain('!explicitRetry && archiveError');
+        expect(archiveSource).toContain("lastKnownEntry.archiveStrategy === 'summary'");
+        expect(archiveSource).toContain('onArchiveError(attemptedEntry, reason)');
+        expect(storySource).toContain('reviewRetryReady');
+        expect(storySource).toContain('void archiveIfNeeded(entry, true)');
+        expect(storySource).toContain('已暂停自动重试');
+    });
     it('uses a synchronous mutex instead of React state as the send guard', () => {
         const sendSource = sliceBetween(storySource, 'const send = useCallback', 'const archivedCount =');
         const guard = sendSource.indexOf('if (sendLock.current || !canStart) return;');

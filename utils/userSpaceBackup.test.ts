@@ -39,7 +39,7 @@ it.each(['text_only','full'] as const)('迁入独立用户时虚构剧情的分�
     const original = await openSpaceDB('default');
     const thread = 'story-theater:child';
     const root = { id: 'root', title: '原剧情', writesToCharacterMemory: false, characterIds: ['story-actor'], autoShareStoryMemory: true, archiveStrategy:'summary', archives: [{id:'shared-box',strategy:'summary',fromMessageId:11,toMessageId:11,autoShareRecipientId:'story-actor',reviewItems:[{id:'dated',content:'共同经历',storyDate:'2025-02-03',memoryConversions:{'story-actor':{date:'2025-02-03',convertedAt:20,destination:'palace',memoryIds:['shared-memory'],skipped:0}}}]}] };
-    const child = { ...root, id: 'child', title: '分支剧情',
+    const child = { ...root, id: 'child', title: '分支剧情', showStorySceneHeader: true,
         branch: { rootId: 'root', parentId: 'root', name: '梦境', storyDate: '十年前', forkFloor: 0 },
         archives: [{ id: 'archive', strategy: 'vector', fromMessageId: 12, toMessageId: 12, memoryNodeIds: ['memory'] }],
         pendingArchiveReview: { id: 'pending', fromMessageId: 13, toMessageId: 13,
@@ -59,6 +59,8 @@ it.each(['text_only','full'] as const)('迁入独立用户时虚构剧情的分�
     expect(next.id).not.toBe('child');
     expect(nextRoot.id).not.toBe('root');
     expect(nextRoot.autoShareStoryMemory).toBe(true);
+    expect(next.showStorySceneHeader).toBe(true);
+    expect(nextRoot.showStorySceneHeader).toBeUndefined();
     const actorId=nextRoot.characterIds[0];expect(actorId).not.toBe('story-actor');
     expect(nextRoot.archives[0].autoShareRecipientId).toBe(actorId);
     const receipt=nextRoot.archives[0].reviewItems[0].memoryConversions[actorId];
