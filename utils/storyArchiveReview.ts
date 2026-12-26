@@ -1,3 +1,4 @@
+import { selectManualRange, type ManualRange } from './storyExtras';
 import type { Message, StoryArchiveReviewDraft, StoryArchiveReviewItem, StoryTheaterArchive, StoryTheaterEntry } from '../types';
 import { DB, openDB } from './db';
 import { crc32 } from './crc32';
@@ -94,7 +95,7 @@ async function withReviewLock<T>(entryId: string, work: () => Promise<T>): Promi
 }
 
 /** Extract once. Until confirmation only the editable draft exists, and original floors remain visible. */
-export function prepareStoryArchiveReview(entryId: string, apiSource: StoryArchiveApiSource, trigger: 'auto' | 'manual'): Promise<StoryTheaterEntry | null> {
+export function prepareStoryArchiveReview(entryId: string, apiSource: StoryArchiveApiSource, trigger: 'auto' | 'manual', range?: ManualRange): Promise<StoryTheaterEntry | null> {
     return withReviewLock(entryId, async () => {
         const entry = await freshEntry(entryId);
         if (entry.pendingArchiveReview) return entry;
@@ -103,7 +104,7 @@ export function prepareStoryArchiveReview(entryId: string, apiSource: StoryArchi
         if ((entry.archiveMode ?? 'auto') !== trigger) return null;
         const history = storyRows(await DB.getMessagesByCharId(storyTheaterThreadId(entryId), true), entryId);
         const rows = history.filter(row => !row.metadata?.theaterArchived);
-        const batch = trigger === 'auto' ? selectStoryArchiveBatch(rows, entry.archiveAfter, entry.archiveKeepRecent ?? 5) : rows;
+        const batch = trigger === 'auto' ? selectStoryArchiveBatch(rows, entry.archiveAfter, entry.archiveKeepRecent ?? 5) : selectManualRange(rows, range);
         if (!batch.length) return null;
         if (trigger === 'manual' && batch[batch.length - 1].role !== 'assistant') throw new Error('请等本轮回复完成后再总结');
         const api = typeof apiSource === 'function' ? apiSource(entry) : apiSource;

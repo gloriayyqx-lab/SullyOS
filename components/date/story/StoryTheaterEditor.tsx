@@ -1,3 +1,4 @@
+import { pendingFloorOptions, type ManualRange } from '../../../utils/storyExtras';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, DownloadSimple, LockSimple, UploadSimple, UserCircle } from '@phosphor-icons/react';
 import { DB } from '../../../utils/db';
@@ -18,7 +19,8 @@ interface Props {
     modeLocked?: boolean;
     presets: StoryTheaterPreset[];
     onCancel: () => void;
-    onManualArchive: (entry: StoryTheaterEntry) => Promise<StoryTheaterEntry>;
+    onPreviewRange: (entry: StoryTheaterEntry, range: ManualRange) => Promise<string>;
+    onManualArchive: (entry: StoryTheaterEntry, range?: ManualRange) => Promise<StoryTheaterEntry>;
     onSave: (entry: StoryTheaterEntry) => Promise<void> | void;
     onImportPreset: (file: File) => Promise<StoryTheaterPreset | null>;
     onEditPreset: (preset: StoryTheaterPreset, draft: StoryTheaterEntry) => void;
@@ -27,30 +29,55 @@ interface Props {
 
 const Toggle: React.FC<{ value: boolean; onChange: (value: boolean) => void; label?: string }> = ({ value, onChange, label }) => <button type='button' aria-label={label} aria-pressed={value} onClick={() => onChange(!value)} className={`w-11 h-6 shrink-0 rounded-full p-1 transition-colors ${value ? 'bg-violet-600' : 'bg-slate-200'}`}><span className={`block w-4 h-4 rounded-full bg-white transition-transform ${value ? 'translate-x-5' : ''}`} /></button>;
 
-const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks, maskLocked, modeLocked, presets, onCancel, onSave, onManualArchive, onImportPreset, onEditPreset, onOpenMaskBox }) => {
+const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks, maskLocked, modeLocked, presets, onCancel, onSave, onPreviewRange, onManualArchive, onImportPreset, onEditPreset, onOpenMaskBox }) => {
     const [draft, setDraft] = useState<StoryTheaterEntry>({ ...initial });
     const [saving, setSaving] = useState(false);
     const [summarizing, setSummarizing] = useState(false);
     const summaryLock = useRef(false);
     const [summaryError, setSummaryError] = useState('');
-    const [pendingLayers, setPendingLayers] = useState<number | null>(null);
-    const [hasCompleteReply, setHasCompleteReply] = useState(false);
+    const [floors, setFloors] = useState<ReturnType<typeof pendingFloorOptions> | null>(null);
+    const [keep, setKeep] = useState('');
+    const [start, setStart] = useState(1);
+    const [end, setEnd] = useState(0);
+    const [preview, setPreview] = useState('');
+    const [reload, setReload] = useState(0);
+    const pendingLayers = floors?.length ?? null;
+    const previewOnly = start > 1;
+    const valid = !!floors && Number.isInteger(start) && Number.isInteger(end) && start >= 1 && end >= start && !!floors[end - 1]?.reply;
     useEffect(() => {
         let cancelled = false;
+        setFloors(null);
         void DB.getMessagesByCharId(storyTheaterThreadId(initial.id), true).then(rows => {
             if (cancelled) return;
-            const pending = rows.filter(row => row.metadata?.source === 'story_theater' && !row.metadata.theaterArchived).sort((a, b) => a.id - b.id);
-            setPendingLayers(pending.length);
-            setHasCompleteReply(pending[pending.length - 1]?.role === 'assistant');
-        }).catch(() => { if (!cancelled) setSummaryError('剧情读取失败，请重新打开'); });
+            const options = pendingFloorOptions(initial, rows.filter(row => !row.groupId && row.metadata?.source === 'story_theater').sort((a,b) => a.id - b.id));
+            setKeep(''); setFloors(options); setStart(1); setEnd(options.length);
+        }).catch(error => {
+            console.warn('[StoryTheater] 读取手动总结范围失败', error);
+            if (!cancelled) setSummaryError('剧情读取失败，请重新打开');
+        });
         return () => { cancelled = true; };
-    }, [initial.id, initial.updatedAt]);
+    }, [initial.id, initial.updatedAt, reload]);
+    const selectRange = (first: number, last: number) => {
+        setKeep(''); setStart(first); setEnd(last); setPreview(''); setSummaryError('');
+    };
+    const selectThrough = (limit: number) => {
+        while (limit > 0 && !floors?.[limit - 1]?.reply) limit--;
+        selectRange(1, limit);
+    };
     const summarize = async () => {
-        if (summaryLock.current || saving) return;
+        if (summaryLock.current || saving || !valid || !floors || draft.pendingArchiveReview) return;
         summaryLock.current = true; setSummarizing(true); setSummaryError('');
-        try { setDraft(await onManualArchive(draft)); setPendingLayers(0); }
-        catch (error) { console.warn('[StoryTheater] 手动总结失败', error); setSummaryError(error instanceof Error ? error.message : '总结失败，原文已保留'); }
-        finally { summaryLock.current = false; setSummarizing(false); }
+        const range = {first: floors[start - 1].id, last: floors[end - 1].id, count: end - start + 1};
+        try {
+            if (previewOnly) setPreview(await onPreviewRange(draft, range));
+            else {
+                setDraft(await onManualArchive(draft, range));
+                setReload(value => value + 1);
+            }
+        } catch (error) {
+            console.warn('[StoryTheater] 手动总结失败', error);
+            setSummaryError(error instanceof Error ? error.message : '总结失败，原文已保留');
+        } finally { summaryLock.current = false; setSummarizing(false); }
     };
     const fileInput = useRef<HTMLInputElement>(null);
     const titleInput = useRef<HTMLInputElement>(null);
@@ -149,10 +176,26 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                         <fieldset disabled={!!draft.pendingArchiveReview}><Toggle label='归档前确认' value={!!draft.archiveReviewEnabled} onChange={value => update('archiveReviewEnabled', value)} /></fieldset>
                     </div>
                     {draft.archiveMode === 'manual' ? <div className='space-y-3'>
-                        <p className='text-[10px] leading-5 text-slate-500'>由你决定何时结束一段剧情。点击后，将全部未归档内容（含最新回复）总结为事件盒，原文保留。开启自动写入时将转化有明确日期的事件。此模式不会自动归档。</p>
-                        <p className='text-xs text-slate-600'>{pendingLayers === null ? '正在读取剧情…' : pendingLayers + ' 层未归档'}（一条输入或回复算一层）</p>
-                        <button onClick={() => void summarize()} disabled={summarizing || saving || !pendingLayers || !hasCompleteReply || !draft.title.trim()} className='w-full py-3 rounded-xl bg-violet-600 text-white text-xs font-bold disabled:opacity-40'>{summarizing ? '正在总结…' : '手动总结'}</button>
-                        {!!pendingLayers && !hasCompleteReply && <p className='text-[10px] text-slate-500'>请先完成本轮回复，再总结。</p>}
+                        <p className="text-xs text-slate-600">{pendingLayers === null ? '正在读取剧情…' : pendingLayers + ' 层未归档，按未归档顺序从 1 开始计数，输入和回复各算一层。'}</p>
+                        {floors && floors.length > 0 && !draft.pendingArchiveReview && <>
+                            <div className="flex flex-wrap gap-2 text-xs text-violet-700">
+                                <button type="button" className="rounded-lg bg-white px-3 py-2" onClick={() => selectRange(1, floors.length)}>全部</button>
+                                <button type="button" className="rounded-lg bg-white px-3 py-2" onClick={() => selectThrough(Math.min(20, floors.length))}>前 20 层</button>
+                                <label className="rounded-lg bg-white px-3 py-2">保留最近 <input type="number" min={0} max={floors.length - 1} className="w-12 border-b" placeholder="层数" value={keep} onChange={e => { const value = e.target.value; selectThrough(Math.max(0, Math.min(floors.length, floors.length - Math.floor(Number(value))))); setKeep(value); }} /> 层</label>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 text-xs">
+                                <label>起始层<input type="number" min={1} max={floors.length} className="block w-full rounded-xl p-3 mt-1" value={start || ''} onChange={e => selectRange(Number(e.target.value), end)} /></label>
+                                <label>结束层<input type="number" min={1} max={floors.length} className="block w-full rounded-xl p-3 mt-1" value={end || ''} onChange={e => selectRange(start, Number(e.target.value))} /></label>
+                            </div>
+                            {floors.some(row => row.date && row.reply) && <select aria-label="总结至剧情时间" className="w-full rounded-xl p-3 text-xs" value="" onChange={e => selectRange(1,Number(e.target.value))}>
+                                <option value="" disabled>总结至剧情时间…</option>
+                                {floors.map((row,i) => row.reply && row.date && <option key={row.id} value={i+1}>{row.date} · 第 {i+1} 层</option>)}
+                            </select>}
+                            <p className="text-xs leading-5 text-slate-600">{!valid ? '请选择有效范围，并以剧场回复结束。' : previewOnly ? '仅生成临时摘要，离开前请复制。不会归档或写入角色记忆。' : '将第 1 至 ' + end + ' 层总结为事件盒，保留最近 ' + (floors.length-end) + ' 层未归档。'}</p>
+                            <button type="button" onClick={() => void summarize()} disabled={summarizing || saving || !valid || !draft.title.trim()} className="w-full py-3 rounded-xl bg-violet-600 text-white text-xs font-bold disabled:opacity-40">{summarizing ? '正在总结…' : previewOnly ? '总结选区（仅预览）' : '手动总结'}</button>
+                            {preview && <textarea aria-label="选区摘要，长按复制" readOnly className="w-full h-52 rounded-xl p-3 text-sm select-text" value={preview} onFocus={e => e.target.select()} />}
+                        </>}
+                        {!!draft.pendingArchiveReview && <p className="text-xs">请先在剧场确认或放弃已有草稿。</p>}
                         {summaryError && <p role='alert' className='text-xs text-red-600'>{summaryError}</p>}
                     </div> : <>
                     <div className='grid grid-cols-2 gap-3'>

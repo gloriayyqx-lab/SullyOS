@@ -1529,6 +1529,16 @@ ${isInitialGeneration ? `
                            </div>
 
                            <div>
+                               <label className={FIELD_LABEL_CLASS}>核心人格锚点（剧情陪伴）</label>
+                               <ProfileTextField label="核心人格锚点" expandable={!!profileCharacterId} value={formData.storyPersonalityAnchor || ''} onChange={e => handleChange('storyPersonalityAnchor', e.target.value)} className={FIELD_CLASS + ' h-28 resize-none vr-reader-scroll'} placeholder="填写不随关系变化的性格、行为边界或语言习惯。留空关闭。" />
+                               <label className="flex justify-between items-center text-xs mt-2">剧情提醒频率
+                                   <select className="rounded-lg p-2 bg-slate-100 text-slate-800" value={formData.storyAnchorInterval || 1} onChange={e => handleChange('storyAnchorInterval', Number(e.target.value))}>
+                                       {[1,3,5,10].map(n => <option key={n} value={n}>{n === 1 ? '每轮' : '每 ' + n + ' 轮'}</option>)}
+                                   </select>
+                               </label>
+                               <p className="text-xs mt-1 text-slate-500">仅用于该角色参演的虚构剧场和真实时间陪伴，从首轮开始提醒。</p>
+                           </div>
+                           <div>
                                <label className={FIELD_LABEL_CLASS}>世界观 / 设定补充 (Worldview & Lore)</label>
                                <ProfileTextField label="世界观 / 设定补充" expandable={!!profileCharacterId}
                                     value={formData.worldview || ''}

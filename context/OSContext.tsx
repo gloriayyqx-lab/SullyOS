@@ -93,6 +93,7 @@ import { logVRApiCall } from '../utils/vrWorld/vrApi';
 import { VR_DEFAULT_INTERVAL_MIN } from '../utils/vrWorld/constants';
 import { WorldScheduler, toTickEntries } from '../utils/worldHome/scheduler';
 import { extractSseStreamError, isChatCompletionUrl, isSseResponseText, safeFetchJson } from '../utils/safeApi';
+import { beginDebugPreview } from '../utils/apiDebugPreview';
 import { captureApiRequestOnce, getApiCallAmbientContext, recordApiCall, setApiCallAmbientContext, updateApiRequestCaptureUsage } from '../utils/apiCallLog';
 import { beginLocalGen, endLocalGen } from '../utils/localGenInterruption';
 import { isUserLocationLookupUrl } from '../utils/userLocationPrivacy';
@@ -1407,6 +1408,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           // 取兼容层处理后的 sendArgs，展示内容与本次实际提交给服务端的请求体一致。
           let apiRequestCaptureId: string | null = null;
           const isChatCompletion = isChatCompletionUrl(urlStr);
+          const debugCapture = isChatCompletion ? beginDebugPreview() : undefined;
           if (isChatCompletion) {
               const captureMeta = (sendArgs[1] as any)?.__sullyMeta || ambientMetaAtStart;
               apiRequestCaptureId = captureApiRequestOnce({ url: urlStr, body: (sendArgs[1] as any)?.body, meta: captureMeta });
@@ -1454,7 +1456,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
               if (isChatCompletion) {
                   const explicitMeta = (sendArgs[1] as any)?.__sullyMeta ?? explicitMetaAtStart;
                   const meta = explicitMeta || ambientMetaAtStart;
-                  const requestId = (config as any)?.__sullyApiCallId;
+                  const requestId = (config as any)?.__sullyApiCallId || (debugCapture ? Date.now() + '-' + Math.random().toString(36).slice(2) : undefined);
                   const body = (sendArgs[1] as any)?.body;
                   const status = response.status;
                   const ok = response.ok;
@@ -1475,6 +1477,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
                           if (effectiveOk) recentSuccessfulFetches.set(requestComparisonKey, { timestamp: Date.now(), status });
                           let parsed: any = undefined;
                           try { parsed = JSON.parse(t); } catch { /* 流式/非 JSON：把原始文本交给 recordApiCall 的 SSE 兜底解析 */ }
+                          if (debugCapture && requestId) debugCapture(requestId, body, parsed, t);
                           updateApiRequestCaptureUsage({ captureId: apiRequestCaptureId, ok: effectiveOk, response: parsed, responseText: parsed === undefined ? t : undefined });
                           recordApiCall({ requestId, url: urlStr, body, status: effectiveStatus, ok: effectiveOk, response: parsed, responseText: parsed === undefined ? t : undefined, meta, durationMs });
                           if (inStreamErr && !shouldSkipFailure(effectiveStatus) && !isAnalyticsRequestUrl(urlStr)) {

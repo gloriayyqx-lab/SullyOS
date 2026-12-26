@@ -49,6 +49,17 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('虚构分支归档前确认', () => {
+    it('手动选区只校对并标记选中楼层，保留后续正文', async () => {
+        const [first,last] = await rows();
+        await addFloor('user','后续输入'); await addFloor('assistant','后续正文');
+        const updated = await prepareStoryArchiveReview(entry.id, api, 'manual', {first:first.id,last:last.id,count:2});
+        const draft = updated!.pendingArchiveReview!;
+        expect(draft.messageCount).toBe(2);
+        expect(request.mock.calls[0][1].body).not.toContain('后续正文');
+        await confirmStoryArchiveReview(entry.id,draft.id,draft.revision,draft.items);
+        expect((await rows()).filter(row => !row.metadata?.theaterArchived).map(row => row.content)).toEqual(['后续输入','后续正文']);
+    });
+
     it('accepts a complete line-based event list with unescaped quotes and preserves dates and order', async () => {
         request.mockResolvedValueOnce(completion('【事件清单开始】\n永宁三年｜师兄说"还给你"，把玉佩交还给她。\n未注明｜两人约好再见｜但尚未定时间。\n【事件清单结束】'));
         const draft = await generate();

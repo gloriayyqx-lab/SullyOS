@@ -20,7 +20,7 @@ import {
 } from '../../../utils/storyTheater';
 import StoryMaskBox from './StoryMaskBox';
 import StoryPresetMaker from './StoryPresetMaker';
-import { archiveStoryManually, resolveStoryArchiveApi, saveStoryTheaterPreservingArchives } from '../../../utils/storyTheaterArchive';
+import { previewStoryRange, archiveStoryManually, resolveStoryArchiveApi, saveStoryTheaterPreservingArchives } from '../../../utils/storyTheaterArchive';
 import StoryTheaterEditor from './StoryTheaterEditor';
 import StoryTheaterSession from './StoryTheaterSession';
 import StoryVectorMemoryPanel from './StoryVectorMemoryPanel';
@@ -278,11 +278,12 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
         modeLocked={!!activeEntry.branch || getStoryBranchFamily(activeEntry, entries).length > 1}
         onCancel={() => setView(entries.some(item => item.id === activeEntry.id) ? 'session' : 'list')}
         onSave={saveEntry}
-        onManualArchive={async draft => {
+        onPreviewRange={(draft, range) => previewStoryRange(draft, resolveStoryArchiveApi(draft, apiConfig, memoryPalaceConfig.lightLLM), range)}
+        onManualArchive={async (draft, range) => {
             if (draft.archiveReviewEnabled || draft.pendingArchiveReview || autoShareRecipient(draft)) {
                 const saved = await saveStoryTheaterPreservingArchives(normalizeStoryTheater(draft));
                 // Keep the editor mounted and busy until extraction finishes.
-                const next = await prepareStoryArchiveReview(saved.id, fresh => resolveStoryArchiveApi(fresh, apiConfig, memoryPalaceConfig.lightLLM), 'manual').catch(error => {
+                const next = await prepareStoryArchiveReview(saved.id, fresh => resolveStoryArchiveApi(fresh, apiConfig, memoryPalaceConfig.lightLLM), 'manual', range).catch(error => {
                     trackEvent('生成剧情校对草稿失败');
                     throw error;
                 });
@@ -297,7 +298,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
                 setView('review');
                 return next;
             }
-            const next = await archiveStoryManually(normalizeStoryTheater(draft), resolveStoryArchiveApi(draft, apiConfig, memoryPalaceConfig.lightLLM));
+            const next = await archiveStoryManually(normalizeStoryTheater(draft), resolveStoryArchiveApi(draft, apiConfig, memoryPalaceConfig.lightLLM), range);
             setEntries(current => current.map(item => item.id === next.id ? next : item));
             setActiveEntry(next);
             addToast('本段剧情已总结为事件盒，原文仍保留', 'success');

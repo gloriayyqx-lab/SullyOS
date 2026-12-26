@@ -743,6 +743,14 @@ function splitCaptureTextBlocks(text: string): CaptureTextBlock[] {
     return blocks.filter(block => block.end > block.start || text.length === 0);
 }
 
+/** 只展示预览中有明确标题的世界书片段，不推断触发原因。 */
+export function previewWorldbookSections(prompt: string): string {
+    return prompt.split(/^\[(?:system|user|assistant|tool|developer)\]\r?$/m).flatMap(message =>
+        splitCaptureTextBlocks(message).filter(block => captureKindForLabel(block.label) === 'worldbook')
+            .map(block => message.slice(block.start, block.end).trim())
+    ).join('\n\n');
+}
+
 function captureKindForLabel(label: string): ApiRequestCaptureSectionKind {
     if (/记忆|回忆|召回|话题盒|memory|event\s*box|topic\s*box|事件盒/i.test(label)) return 'memory';
     if (WORLDBOOK_LABEL_RE.test(label)) return 'worldbook';

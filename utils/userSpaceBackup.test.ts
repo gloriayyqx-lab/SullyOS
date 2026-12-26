@@ -45,7 +45,7 @@ it.each(['text_only','full'] as const)('迁入独立用户时虚构剧情的分�
         pendingArchiveReview: { id: 'pending', fromMessageId: 13, toMessageId: 13,
             items: [{ id: 'review-1', content: '保留的草稿', storyDate: '立春' }] },
     };
-    await commitSpaceRows(original, { characters:[{id:'story-actor',name:'测试角色'}], story_theaters: [root, child], messages: [{id:11,charId:'story-theater:root',role:'assistant',content:'共同经历',timestamp:99,type:'text',metadata:{source:'story_theater',theaterId:'root',theaterAutoShareQueued:true}}, ...[12, 13].map(id => ({
+    await commitSpaceRows(original, { characters:[{id:'story-actor',name:'测试角色',storyPersonalityAnchor:'角色锚点',storyAnchorInterval:5}], story_theaters: [root, child], messages: [{id:11,charId:'story-theater:root',role:'assistant',content:'共同经历',timestamp:99,type:'text',metadata:{source:'story_theater',theaterId:'root',theaterAutoShareQueued:true}}, ...[12, 13].map(id => ({
         id, charId: thread, role: 'assistant', content: '原文', timestamp: id, type: 'text',
         metadata: { source: 'story_theater', theaterId: 'child', theaterStoryDate: '立春' },
     }))], memory_nodes: [{ id: 'memory', charId: thread, content: '独立记忆' },{id:'shared-memory',charId:'story-actor',content:'共同经历'}],
@@ -62,6 +62,7 @@ it.each(['text_only','full'] as const)('迁入独立用户时虚构剧情的分�
     expect(next.showStorySceneHeader).toBe(true);
     expect(nextRoot.showStorySceneHeader).toBeUndefined();
     const actorId=nextRoot.characterIds[0];expect(actorId).not.toBe('story-actor');
+    expect(await readSpaceRow(restored,'characters',actorId)).toMatchObject({storyPersonalityAnchor:'角色锚点',storyAnchorInterval:5});
     expect(nextRoot.archives[0].autoShareRecipientId).toBe(actorId);
     const receipt=nextRoot.archives[0].reviewItems[0].memoryConversions[actorId];
     expect(receipt.date).toBe('2025-02-03');expect(receipt.memoryIds[0]).not.toBe('shared-memory');

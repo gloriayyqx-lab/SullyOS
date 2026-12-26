@@ -3276,6 +3276,8 @@ export interface MemoryPalaceWaterlineConfig {
 }
 
 export interface CharacterProfile {
+    storyPersonalityAnchor?: string;
+    storyAnchorInterval?: number;
   /** Include sent stickers in private dialogue as pictures or vision descriptions. */
   stickerVision?: boolean;
   userPersona?: import('./utils/userPersona').CharacterUserPersona;

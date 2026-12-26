@@ -235,6 +235,7 @@ export async function readHelpDeskSettings(os: SettingsSource, char?: CharacterP
             },
             对话来源: char.dialogueApi ? '角色独立 API' : '跟随全局',
             对话配置: { ...endpointFields(chatApi), 接口: llmApiType(chatApi), 流式: !!chatApi.stream, 输出上限: dialogueMaxTokens(chatApi) },
+            剧情人格锚点: typeof char.storyPersonalityAnchor === 'string' && !!char.storyPersonalityAnchor.trim(),
             记忆宫殿: !!char.memoryPalaceEnabled, 全自动记忆开关: !!char.autoArchiveEnabled,
             原文范围: mode === 'adaptive' ? '自适应' : '手动', 手动条数: mode === 'manual' ? clampManualContextLimit(char.contextLimit) : undefined,
             整理节奏: resolveMemoryPalaceWaterline(char.memoryPalaceWaterline), 小眼睛开启月份数: char.activeMemoryMonths?.length ?? 0,

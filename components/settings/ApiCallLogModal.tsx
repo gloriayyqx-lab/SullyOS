@@ -1,10 +1,13 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+
+import { debugEnabled, debugPreview, setDebugEnabled } from '../../utils/apiDebugPreview';
 import Modal, { MODAL_DANGER_BUTTON_CLASS } from '../os/Modal';
 import { useLocalBackHandler } from '../../hooks/useLocalBackHandler';
 import './apiCallLog.css';
 import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { DB } from '../../utils/db';
 import {
+    previewWorldbookSections,
     API_REQUEST_CAPTURE_EVENT,
     formatApiRequestCaptureTxt,
     getApiRequestCaptureSectionContent,
@@ -67,6 +70,7 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
     const [firstPageLoaded, setFirstPageLoaded] = useState(false);
     const [loading, setLoading] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
+    const [debug, setDebug] = useState(debugEnabled);
     const [detailEntry, setDetailEntry] = useState<ApiCallLogEntry | null>(null);
     const [page, setPage] = useState(0);
     const pageCount = Math.max(1, Math.ceil(summary.count / 5));
@@ -131,6 +135,7 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
         });
         if (!ok) return;
         await DB.clearApiCallLog();
+        setDebugEnabled(false); setDebug(false);
         setSummary(EMPTY_SUMMARY);
         setPage(0); setDetailEntry(null);
     }, [requestConfirm]);
@@ -240,6 +245,12 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
                 </div>
             )}
 
+            <section className="mx-4 my-3 rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-3 text-sm font-semibold">临时查看模型原文
+                    <Switch aria-label="临时查看模型原文" checked={debug} onChange={value => { setDebugEnabled(value); setDebug(value); }} />
+                </div>
+                <p className="mt-1 text-xs leading-5 text-slate-500">开启后仅在内存保留最近 5 次本机对话请求和返回正文，可能包含私人内容。关闭或刷新即清除。长文本仅保留首尾。</p>
+            </section>
             <OneShotCapturePanel
                 capture={capture}
                 armed={captureArmed}
@@ -259,7 +270,8 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
                 <div className="api-log-page" key={currentPage} role="region" aria-label="本页调用记录" tabIndex={0}>
                     {pageEntries.map((e) => {
                         const { day, time } = formatTime(e.timestamp);
-                        const hasBreakdown = !!e.promptBreakdown?.length;
+                        const hasDebug = debug && !!debugPreview(e.id);
+                        const hasBreakdown = hasDebug || !!e.promptBreakdown?.length;
                         // HTTP 200 但没写出正文：两个记账入口合并时 ok 可能被另一笔写回 true，以这个标记为准
                         const ok = e.ok && !e.outputLimit;
                         const statusLabel = e.superseded ? '已顶替'
@@ -319,7 +331,7 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
                                         </span>
                                     )}
                                     {hasBreakdown && <button type="button" className="api-log-detail-button"
-                                        onClick={() => setDetailEntry(e)}>查看输入构成<CaretRight size={12} weight="bold" aria-hidden="true" /></button>}
+                                        onClick={() => setDetailEntry(e)}>{hasDebug ? '查看原文与输入构成' : '查看输入构成'}<CaretRight size={12} weight="bold" aria-hidden="true" /></button>}
                                 </div>
                                 {e.outputLimit && <p className="mt-1 pl-[26px] text-xs leading-relaxed text-red-600">达到输出上限（max_tokens），没有写出正文</p>}
                                 {e.outputTruncated && !e.outputLimit && <p className="mt-1 pl-[26px] text-xs leading-relaxed text-amber-700">{outputLimitTruncatedNote()}</p>}
@@ -345,6 +357,8 @@ const ApiCallLogModal: React.FC<ApiCallLogModalProps> = ({ isOpen, onClose, embe
 };
 
 function InputBreakdownDialog({ entry, onClose }: { entry: ApiCallLogEntry; onClose: () => void }) {
+    const preview = debugPreview(entry.id);
+    const worldbook = useMemo(() => preview ? previewWorldbookSections(preview.prompt) : '', [preview]);
     const ref = useRef<HTMLDialogElement>(null);
     useLocalBackHandler(() => { onClose(); return true; }, 60);
     useEffect(() => {
@@ -362,6 +376,13 @@ function InputBreakdownDialog({ entry, onClose }: { entry: ApiCallLogEntry; onCl
                 <p className="text-xs text-slate-500 break-words">{entry.presetName} · {entry.purpose || '模型调用'}</p>
                 <p className="text-xs text-slate-500 mt-2 break-all">请求模型：{entry.model}<br />后端自报：{entry.backendModel || '未返回'}</p>
                 {entry.route === 'cloud-instant-chat' && <p className="text-xs text-slate-500 mt-3 leading-relaxed">这里统计的是本地交给云端的内容；云端发送前可能补充当前时间、天气等信息，实际输入可能更多。</p>}
+                {preview && <section className="my-3 space-y-2 text-xs">
+                    <p>结束状态 {preview.finish || '未报告'} · 思考 Token {preview.reasoningTokens ?? '未报告'}</p>
+                    {preview.issue && <p className="text-amber-700">{preview.issue}</p>}
+                    <details open><summary>模型返回正文</summary><pre className="whitespace-pre-wrap break-all select-text max-h-72 overflow-auto py-2">{preview.output || '未取得可显示的正文'}</pre></details>
+                    {worldbook && <details><summary>世界书片段（按请求标题识别）</summary><pre className="whitespace-pre-wrap break-all select-text max-h-72 overflow-auto py-2">{worldbook}</pre></details>}
+                    <details><summary>请求消息</summary><pre className="whitespace-pre-wrap break-all select-text max-h-72 overflow-auto py-2">{preview.prompt || '未取得请求消息'}</pre></details>
+                </section>}
                 <PromptBreakdownView blocks={entry.promptBreakdown || []} promptTokens={entry.promptTokens} />
             </div>
         </section>

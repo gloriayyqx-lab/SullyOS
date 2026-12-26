@@ -1,3 +1,4 @@
+import { storyAnchorPrompt } from '../../../utils/storyExtras';
 import {meetingAppearance} from '../../../utils/meetingAppearance';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadStoryActorContext, replaceStoryTheaterReply, STORY_REROLL_INSTRUCTION } from '../../../utils/storyTheaterReply';
@@ -964,8 +965,10 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                             scenario, worldBefore: slots.before, worldAfter: slots.after, history: '',
                         },
                     });
+                    const anchor = storyAnchorPrompt(actors, history);
                     const payloadBeforeTurn = [
                     ...compiled.messages,
+                    ...(anchor ? [{role: 'system' as const, content: anchor}] : []),
                     ...(promptEntry.writesToCharacterMemory ? [{ role: 'system' as const, content: REAL_COMPANION_MEMORY_GUARD }] : []),
                     ...(backstageAftermathReminder ? [{ role: 'system' as const, content: backstageAftermathReminder }] : []),
                     ...(miniTheaterReminder ? [{ role: 'system' as const, content: miniTheaterReminder }] : []),

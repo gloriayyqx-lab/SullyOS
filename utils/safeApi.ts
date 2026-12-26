@@ -1,3 +1,4 @@
+import { linkDebugResponse } from './apiDebugPreview';
 /**
  * Safe API response parsing utilities.
  *
@@ -702,6 +703,7 @@ export async function safeFetchJson(
                 });
                 // 已解析响应是最可靠的日志来源：不再把记账成败押在异步
                 // response.clone().text() 上。全局拦截器仍负责裸 fetch，并以 requestId 去重。
+                linkDebugResponse(data, requestId);
                 recordApiCall({
                     requestId,
                     url: urlStr,

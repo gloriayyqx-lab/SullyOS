@@ -879,7 +879,10 @@ describe('快照事件的属性宽度', () => {
         // 46：桌面组件库的四项（加的组件、自制模板、组件样式、移除过默认组件），加上「通话角色构图」和聊天的「隐藏工具调用」。这一组没有留余量，再加先腾格子，没用的项该删就删。
         // 44：居家配色、居家锁定角色挪进「当前特殊桌面」，不用居家皮肤的人不再报两格「未使用」。
         // 45：群聊群友（按群存）放在这一组，「当前角色设置」已到上限。
-        expect(Object.keys(collectAppearance({} as OSTheme, undefined)).length).toBeLessThanOrEqual(45);
+        expect(Object.keys(collectAppearance({} as OSTheme, undefined)).length).toBeLessThanOrEqual(46);
+        const snapshot = collectAppearance({} as OSTheme, {storyPersonalityAnchor:'秘密内容'} as CharacterProfile);
+        expect(snapshot.当前角色剧情锚点).toBe('开');
+        expect(JSON.stringify(snapshot)).not.toContain('秘密内容');
     });
 
     it('群聊群友只报有没有，删掉的群友不算，名字和人设不进上报', () => {

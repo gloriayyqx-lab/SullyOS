@@ -1,3 +1,5 @@
+import { noteDebugIssue } from './apiDebugPreview';
+import { selectManualRange, type ManualRange } from './storyExtras';
 import type { APIConfig, DialogueApiConfig, Message, StoryTheaterArchive, StoryTheaterEntry } from '../types';
 import type { ApiCallMeta } from './apiCallLog';
 import { getCharNameById } from './charNameRegistry';
@@ -192,10 +194,13 @@ export async function generateStoryArchiveSummary(
                         { role: 'user', content: `剧情：${title}\n${previousStoryDate ? '本批原文开始前最近的剧情时间标记：' + previousStoryDate + '。之后的故事时间按原文推进。\n' : ''}\n${transcript}` },
                     ] }),
                 }, 0, 180_000, { appId: 'date', appName: '见面', ...meta, purpose: forReview ? '提取剧情归档草稿' : '剧情事件盒总结' });
-                const result = parseStoryArchiveSummary(data);
+                let result: string;
+                try { result = parseStoryArchiveSummary(data); }
+                catch (error) { noteDebugIssue(data, '摘要正文未通过校验'); throw error; }
                 if (forReview) {
                     try { reviewRows.push(...parseStoryArchiveReviewRows(result)); }
                     catch (error) {
+                        noteDebugIssue(data, '事件格式未通过校验');
                         const finish = readFinishReason(data);
                         // Log only lengths and fixed metadata, not the model's narrative.
                         const failure = new Error(`模型未返回完整的逐条事件与剧情时间，原文仍未归档（本批 ${batch.length} 层，输入 ${transcript.length} 字符，返回 ${result.length} 字符，输出上限 ${resolveStoryArchiveMaxTokens(maxOutputTokens)}；结束状态 ${finish === 'stop' ? 'stop' : finish ? '其他' : '未报告'}）`, {cause: error});
@@ -927,7 +932,19 @@ export async function truncateStoryTheaterFrom(
 }
 
 /** Manual archiving includes the newest completed reply, with no automatic keep window. */
-export async function archiveStoryManually(draft: StoryTheaterEntry, api: Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model'>): Promise<StoryTheaterEntry> {
+export async function previewStoryRange(entry: StoryTheaterEntry, api: StoryArchiveApi, range: ManualRange) {
+    if (entry.writesToCharacterMemory) throw new Error('仅支持虚构剧场');
+    const release = acquireArchiveLock(entry.id, 'preview:' + entry.id, '正在总结，请稍候');
+    try {
+        const thread = storyTheaterThreadId(entry.id);
+        const history = storyRows(await DB.getMessagesByCharId(thread, true), thread);
+        const rows = selectManualRange(history.filter(row => !row.metadata?.theaterArchived), range, true);
+        const time = storyArchiveTimeContext(entry, history, rows);
+        return await generateStoryArchiveSummary(entry.title, rows, api, resolveTheaterEntryCharMeta(entry), false, time.fork, time.previous, false, entry.archiveMaxTokens);
+    } finally { release(); }
+}
+
+export async function archiveStoryManually(draft: StoryTheaterEntry, api: StoryArchiveApi, range?: ManualRange): Promise<StoryTheaterEntry> {
     if (draft.writesToCharacterMemory) throw new Error('手动总结只用于虚构剧场');
     const release = acquireArchiveLock(draft.id, `manual:${draft.id}`, '正在总结，请稍候');
     try {
@@ -938,7 +955,8 @@ export async function archiveStoryManually(draft: StoryTheaterEntry, api: Pick<A
         if (!original || original.writesToCharacterMemory) throw new Error('请先保存虚构剧情');
         if (draft.archiveReviewEnabled || original.archiveReviewEnabled || original.pendingArchiveReview || autoShareRecipient(draft) || autoShareRecipient(original)) throw new Error('请先生成并确认本剧情的归档草稿');
         const history = storyRows(await DB.getMessagesByCharId(threadId, true), threadId);
-        const rows = pendingRows(history);
+        const allPending = pendingRows(history);
+        const rows = selectManualRange(allPending, range);
         if (!rows.length) throw new Error('没有待总结的剧情');
         if (rows[rows.length - 1].role !== 'assistant') throw new Error('请等本轮回复完成后再总结');
         const time = storyArchiveTimeContext(draft, history, rows);
@@ -958,7 +976,7 @@ export async function archiveStoryManually(draft: StoryTheaterEntry, api: Pick<A
                     const fresh = entryRead.result as StoryTheaterEntry | undefined;
                     if (!fresh || JSON.stringify(fresh) !== JSON.stringify(original)
                         || JSON.stringify(storyArchiveTimeContext(draft, storyRows(rowsRead.result, threadId), rows)) !== JSON.stringify(time)
-                        || rowsKey(pendingRows(rowsRead.result)) !== rowsKey(rows)) {
+                        || rowsKey(pendingRows(rowsRead.result)) !== rowsKey(allPending)) {
                         throw new Error('剧情已变更，本次未归档，请重新打开后重试');
                     }
                     updated = { ...draft, archiveMode: 'manual', archiveStrategy: 'summary', archives: [...fresh.archives, {

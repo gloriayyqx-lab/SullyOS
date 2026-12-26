@@ -3,7 +3,7 @@ import type { Message, StoryTheaterEntry } from '../types';
 import { DB } from './db';
 import { createStoryTheaterDraft, storyTheaterThreadId } from './storyTheater';
 import {
-    archiveStoryManually,
+    archiveStoryManually, previewStoryRange,
     buildUnpackStoryArchiveConfirmMessage,
     commitStoryArchiveBatch,
     describeStoryMessageFloorActions,
@@ -185,6 +185,24 @@ async function addPending(role: 'user' | 'assistant', content: string) {
  return DB.saveMessage({ charId: storyTheaterThreadId(entry.id), role, type: 'text', content, metadata: { source: 'story_theater', theaterId: entry.id } });
 }
 describe('manual story archive', () => {
+ it('previews a middle selection without changing flags and archives only a selected prefix', async () => {
+  const first = await addPending('user','开头');
+  const last = await addPending('assistant','第一个回复');
+  const middle = await addPending('user','继续推进');
+  const end = await addPending('assistant','第二个回复');
+  const range = {first:middle,last:end,count:2};
+  await previewStoryRange(entry,api,range);
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[1].content).not.toContain('第一个回复');
+  expect((await fresh()).archives).toHaveLength(1);
+  await expect(archiveStoryManually(entry,api,range)).rejects.toThrow('范围');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValueOnce(response(completion('第一段摘要')));
+  const saved = await archiveStoryManually(entry,api,{first,last,count:2});
+  expect(saved.archives.at(-1)?.toMessageId).toBe(last);
+  const rows = await DB.getMessagesByCharId(storyTheaterThreadId(entry.id),true);
+  expect(rows.filter(row => !row.metadata?.theaterArchived).map(row => row.id)).toEqual([middle,end]);
+ });
+
  it('includes the latest completed pair, preserves old boxes/originals and does not touch character memory', async () => {
   await addPending('user', '本段最后的输入'); await addPending('assistant', '本段最后的回复');
   const before = await DB.getAllCharacters();
