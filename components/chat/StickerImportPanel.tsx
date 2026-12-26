@@ -98,7 +98,9 @@ export default function StickerImportPanel({
         const taken = new Map(index);
         return rows.map((item) => {
             const hash = compress && item.compact ? item.compact.hash : item.hash;
-            const next = planStickerName(item.name, hash, taken);
+            const next = item.sourceUrl && taken.get(item.name.trim()) === item.sourceUrl
+                ? { name: item.name.trim(), duplicate: false }
+                : planStickerName(item.name, hash, taken);
             taken.set(next.name, hash);
             return next;
         });

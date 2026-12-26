@@ -20,6 +20,15 @@ describe('story theater local settings backup', () => {
         localStorage.setItem(STORY_THEATER_APPEARANCE_STORAGE_KEY, '{"color":"dark","decor":"cinema"}');
         expect(exportStoryTheaterAppearanceSetting()).toBe('{"color":"dark","decor":"cinema"}');
     });
+    it('round-trips story-specific summary settings and defaults legacy stories', async () => {
+        const legacy = {...createStoryTheaterDraft(), archiveMaxTokens: undefined, archiveUseMemoryApi: undefined};
+        const custom = {...legacy, id: 'custom-summary', archiveMaxTokens: 8192, archiveUseMemoryApi: true};
+        const zip = new JSZip();
+        const manifest = await writeV2Backup(zip as any, {storyTheaters: [legacy, custom]}, {mode: 'full'});
+        const restored = (await assembleV2Backup(await JSZip.loadAsync(await zip.generateAsync({type: 'uint8array'})) as any, manifest)).storyTheaters!.map(normalizeStoryTheater);
+        expect(restored[0]).toMatchObject({archiveMaxTokens: 12000, archiveUseMemoryApi: false});
+        expect(restored[1]).toMatchObject({archiveMaxTokens: 8192, archiveUseMemoryApi: true});
+    });
 
     it('restores a valid appearance value', () => {
         const raw = '{"color":"light","decor":"plain"}';

@@ -2621,6 +2621,10 @@ export interface StoryTheaterEntry {
     archiveKeepRecent?: number;
     archiveMode?: 'auto' | 'manual';
     archiveReviewEnabled?: boolean;
+    /** Optional: event-box and summary-review requests use the existing memory extraction API instead of the main API. */
+    archiveUseMemoryApi?: boolean;
+    /** Event-box/structured review output budget; old stories default to 12000. */
+    archiveMaxTokens?: number;
     /** Opt-in: dated event boxes, not live message mirrors. */
     autoShareStoryMemory?: boolean;
     pendingArchiveReview?: StoryArchiveReviewDraft;
@@ -4670,6 +4674,8 @@ export interface Emoji {
     chibiSource?: { version: 1; projectRef: string; pose: string; sully: boolean };
     /** Original link retained when a personal backup replaces a cached URL with a local blob. */
     backupSourceUrl?: string;
+    /** Provenance for an explicitly saved offline original; never dematerialize it on backup. */
+    offlineSourceUrl?: string;
     contentHash?: string;
     builtIn?: boolean;
     name: string;

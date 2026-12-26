@@ -10,10 +10,32 @@ export function storyDateKey(value: unknown): string {
     return parseLocalDateKey(key) ? key : '';
 }
 
+/** Exact standalone transport labels, not quoted dialogue or ordinary prose. */
+export const stripLegacyStoryHistoryLabel = (text: string): string => text
+    .replace(/^[\t ]*\[上一[层段]剧场正文\][\t ]*(?:\r?\n|$)/gm, '');
+
+/** Remove a metadata-only preamble when the opening scene already supplies a
+ * time. Keep a standalone date if it is the only date, and never touch dates
+ * inside the narrative or change the scene's authoritative time. */
+export function cleanStoryRuntimeScaffolding(text: string): string {
+    const clean = stripLegacyStoryHistoryLabel(text);
+    const prefix = /^(?:\s*【剧情时间[：:][^】\r\n]+】[\t ]*(?:\r?\n|$))+/u.exec(clean);
+    if (!prefix) return clean;
+    const tail = clean.slice(prefix[0].length).trimStart();
+    const scene = /^<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/i.exec(tail)?.[1];
+    const time = scene && /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(scene)?.[1]?.trim();
+    // A scene with just “深夜” or “09:20” may not carry the calendar date at all.
+    // Never discard a more informative standalone date in that case.
+    const labels = [...prefix[0].matchAll(/【剧情时间[：:]([^】\r\n]+)】/gu)].map(match => match[1].trim());
+    const carriesClock = (value: string) => /\d{1,2}:\d{2}$/.test(value);
+    return time && labels.every(label => label === time || (storyDateKey(label) && storyDateKey(time)
+        && (!carriesClock(label) || carriesClock(time)))) ? tail : clean;
+}
+
 /** Only the top-level opening scene, never a date in dialogue or a mini-theater. */
 export function sceneStoryTime(message: Partial<Pick<Message, 'role' | 'content'>>): string {
     if (message.role !== 'assistant' || typeof message.content !== 'string') return '';
-    const scene = /^\s*<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/i.exec(message.content)?.[1];
+    const scene = /^\s*<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/i.exec(cleanStoryRuntimeScaffolding(message.content))?.[1];
     const time = scene && /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(scene)?.[1]?.trim();
     return time && storyDateKey(time) ? time : '';
 }

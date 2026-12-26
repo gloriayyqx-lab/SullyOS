@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getBlobForRef, isBlobRef } from '../../utils/blobRef';
-import { hasEmojiCacheStorage, isRemoteEmoji, loadEmojiOriginal } from '../../utils/emojiOriginals';
+import { bundledSullyStickerUrl, hasEmojiCacheStorage, isRemoteEmoji, loadEmojiOriginal } from '../../utils/emojiOriginals';
 import { resolveBuiltinRoomAssetUrl } from '../../utils/roomTemplateAssets';
 
 // A group header and its normal avatar can both be mounted for custom CSS.
@@ -65,7 +65,7 @@ export async function acquireChatCssImage(key: string, paper = false) {
 
 const noop = () => {};
 export function useChatMediaUrl(value?: string | null, sticker = false) {
-    const key = isBlobRef(value) || (sticker && value && isRemoteEmoji(value) && hasEmojiCacheStorage()) ? value : undefined;
+    const key = isBlobRef(value) || (sticker && value && isRemoteEmoji(value) && (hasEmojiCacheStorage() || bundledSullyStickerUrl(value))) ? value : undefined;
     const url = useSyncExternalStore(
         useCallback(notify => key ? subscribe(key, notify) : noop, [key]),
         () => key ? resources.get(key)?.url : undefined,

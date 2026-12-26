@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { hasEmojiCacheStorage, isRemoteEmoji, loadEmojiOriginal } from '../../utils/emojiOriginals';
+import { bundledSullyStickerUrl, hasEmojiCacheStorage, isRemoteEmoji, loadEmojiOriginal } from '../../utils/emojiOriginals';
 import { useBlobRefUrl } from '../../utils/blobRef';
 import { MessageImage } from './chatMedia';
 
@@ -55,7 +55,7 @@ function EmojiImage({ inMessage, eager, ...props }: Props & { inMessage?: boolea
         props.onError?.(event);
     };
     if (inMessage) return <MessageImage {...props} eager={eager} stickerPlaceholder={pendingSticker} onError={onError} />;
-    const Image = isRemoteEmoji(props.value) && hasEmojiCacheStorage() ? RemoteImage : LocalImage;
+    const Image = isRemoteEmoji(props.value) && (hasEmojiCacheStorage() || bundledSullyStickerUrl(props.value)) ? RemoteImage : LocalImage;
     return <Image key={props.value} {...props} onError={onError} />;
 }
 

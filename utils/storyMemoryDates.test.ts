@@ -11,6 +11,7 @@ describe('虚构日期与自动写入边界', () => {
         expect(sceneStoryTime({role:'assistant',content})).toContain('2025年2月3日');
         expect(sceneStoryTime({role:'user',content})).toBe('');
         expect(sceneStoryTime({role:'assistant',content:'<story_text>梦境</story_text>'+content})).toBe('');
+        expect(sceneStoryTime({role:'assistant',content:'[上一层剧场正文]\n[上一段剧场正文]\n【剧情时间：2025-02-02 22:00】\n'+content})).toContain('2025年2月3日');
     });
     it('同日合并、跨日分开，未经原文证实的日期不自动写入', () => {
         const items = ['2025-02-03','2025年2月3日','2025-02-04','2025-02-09','次日'].map((storyDate,i)=>({id:String(i),storyDate,content:String(i)}));

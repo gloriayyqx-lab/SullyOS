@@ -51,11 +51,12 @@ describe('虚构剧场的叙事日期', () => {
 
     it('counts only eligible switches and projects no narrative strings into the settings snapshot', async () => {
         const before = await readStoryTheaterUsage();
-        await DB.saveStoryTheater({ ...entry, id: 'usage-fiction', archiveReviewEnabled: true,
+        await DB.saveStoryTheater({ ...entry, id: 'usage-fiction', archiveReviewEnabled: true, archiveUseMemoryApi: true, archiveMaxTokens: 8192,
             branch: { rootId: entry.id, parentId: entry.id, name: '秘密分支', storyDate: '秘密日期', forkFloor: 1 } });
-        await DB.saveStoryTheater({ ...entry, id: 'usage-real', archiveReviewEnabled: true, writesToCharacterMemory: true });
+        await DB.saveStoryTheater({ ...entry, id: 'usage-real', archiveReviewEnabled: true, archiveUseMemoryApi: true, archiveMaxTokens: 8192, writesToCharacterMemory: true });
         expect(await readStoryTheaterUsage()).toEqual({
             lines: before.lines + 1, branches: before.branches + 1, reviewEnabled: before.reviewEnabled + 1, autoShareEnabled: before.autoShareEnabled,
+            summaryMemoryApi: before.summaryMemoryApi + 1, customSummaryBudget: before.customSummaryBudget + 1,
         });
     });
 });

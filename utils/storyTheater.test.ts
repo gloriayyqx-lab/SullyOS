@@ -14,6 +14,8 @@ import {
     buildStoryAffinityAwarenessReminder,
     buildStoryBackstageAftermathReminder,
     buildStoryIdentityGuard,
+    buildStoryHistory,
+    cleanStoryGeneratedReply,
     buildStoryPrefillInstruction,
     buildStoryMultiAffinityGuide,
     buildStoryWorldbookScanMessages,
@@ -47,6 +49,52 @@ import {
     makeStoryPresetFileName,
     makeStoryTheaterFileName,
 } from './storyTheater';
+
+describe('legacy story history labels', () => {
+    it('removes only standalone runtime labels from assistant context, without changing original floors or user words', () => {
+        const original = '[上一层剧场正文]\n[上一层剧场正文]\n故事继续。\n他说「[上一层剧场正文]」。';
+        const rows = [
+            { id: 1, role: 'user', content: '[上一层剧场正文]', timestamp: 1 },
+            { id: 2, role: 'assistant', content: original, timestamp: 2 },
+            { id: 3, role: 'assistant', content: '[上一层剧场正文]\n', timestamp: 3 },
+        ] as Message[];
+        expect(buildStoryHistory(rows)).toEqual([
+            { role: 'user', content: '[上一层剧场正文]' },
+            { role: 'assistant', content: '故事继续。\n他说「[上一层剧场正文]」。' },
+        ]);
+        expect(rows[1].content).toBe(original);
+        expect(cleanStoryGeneratedReply(original)).toBe('故事继续。\n他说「[上一层剧场正文]」。');
+        expect(() => cleanStoryGeneratedReply('[上一层剧场正文]\n[上一层剧场正文]\n【剧情时间：2023-11-15 23:30】')).toThrow('未生成剧情正文');
+    });
+    it('keeps one scene clock in new replies, old display and continuation history, without rewriting stored text', () => {
+        const header = '<scene_header>\n<time>2023-11-16 09:20</time>\n<place>教学楼</place>\n</scene_header>';
+        const body = '<story_text>她走进教室。\n她说：“【剧情时间：2023-11-16 09:20】不是暗号。”</story_text>';
+        const original = `[上一层剧场正文]\n[上一段剧场正文]\n\n【剧情时间：2023-11-16 09:20】\n\n${header}\n${body}`;
+        const normalized = `${header}\n${body}`;
+        const row = { id: 1, role: 'assistant', timestamp: 1, content: original } as Message;
+        expect(cleanStoryGeneratedReply(original)).toBe(normalized);
+        expect(buildStoryHistory([row], true)).toEqual([{role: 'assistant', content: normalized}]);
+        const blocks = parseStoryDisplayBlocks(original);
+        expect(blocks.map(block => block.kind)).toEqual(['scene', 'story']);
+        expect(blocks[0].text).toContain('时间：2023-11-16 09:20');
+        expect(blocks[0].text).toContain('地点：教学楼');
+        expect(blocks[1].text).toContain('【剧情时间：2023-11-16 09:20】不是暗号');
+        expect(row.content).toBe(original);
+        const override = {...row, metadata: {theaterStoryDate: '2023-11-17 10:00'}};
+        expect(buildStoryHistory([override], true)[0].content).toBe(`【剧情时间：2023-11-17 10:00】\n${normalized}`);
+    });
+    it('preserves standalone date without a scene clock and embedded dates in normal prose', () => {
+        const noClock = '【剧情时间：登基前夜】\n她收下了玉佩。';
+        expect(cleanStoryGeneratedReply(noClock)).toBe(noClock);
+        expect(parseStoryDisplayBlocks(noClock)[0].text).toContain('登基前夜');
+        const emptyClock = '【剧情时间：登基前夜】\n<scene_header><place>庭院</place></scene_header>\n正文';
+        expect(cleanStoryGeneratedReply(emptyClock)).toBe(emptyClock);
+        const partialClock = '【剧情时间：2023-11-16】\n<scene_header><time>09:20</time><place>庭院</place></scene_header>\n正文';
+        expect(cleanStoryGeneratedReply(partialClock)).toBe(partialClock);
+        const narrative = '她打开书页。\n【剧情时间：登基前夜】\n<scene_header><time>深夜</time></scene_header>\n正文';
+        expect(cleanStoryGeneratedReply(narrative)).toBe(narrative);
+    });
+});
 
 describe('剧情接口报错诊断', () => {
     it('保留上游 400 的具体原因', () => {

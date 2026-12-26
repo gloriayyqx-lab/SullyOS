@@ -19,7 +19,7 @@ import { isOutputLimitReason } from './outputLimit';
 import { IS_IOS_PACKAGE } from './iosPackage';
 import { hasReliableMessageTimestamp } from './storyTheaterTimeline';
 import { storyFloorDate } from './storyChronology';
-import { storyDateKey } from './storyMemoryDates';
+import { cleanStoryRuntimeScaffolding, sceneStoryTime, storyDateKey } from './storyMemoryDates';
 
 export type StoryApiRole = 'system' | 'user' | 'assistant';
 export function hasStoryTheaterParticipant(entry: StoryTheaterEntry, characters: CharacterProfile[]): boolean {
@@ -186,6 +186,11 @@ export const makeStoryTheaterFileName = (title: string, now: number = Date.now()
     return `${safeTitle}_剧情记录_${formatStoryExportTime(now).slice(0, 10)}.txt`;
 };
 
+export const DEFAULT_STORY_ARCHIVE_MAX_TOKENS = 12000;
+export const resolveStoryArchiveMaxTokens = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? Math.round(Math.max(1024, Math.min(32000, value))) : DEFAULT_STORY_ARCHIVE_MAX_TOKENS;
+
 export const createStoryTheaterDraft = (now: number = Date.now()): StoryTheaterEntry => ({
     id: makeStoryTheaterId(),
     title: '',
@@ -199,6 +204,8 @@ export const createStoryTheaterDraft = (now: number = Date.now()): StoryTheaterE
     characterContextLimits: {},
     archiveAfter: 40,
     archiveKeepRecent: 5,
+    archiveUseMemoryApi: false,
+    archiveMaxTokens: DEFAULT_STORY_ARCHIVE_MAX_TOKENS,
     archiveStrategy: 'summary',
     archives: [],
     selectedWorldbookIds: [],
@@ -232,6 +239,8 @@ export const normalizeStoryTheater = (entry: StoryTheaterEntry): StoryTheaterEnt
         archiveAfter,
         archiveKeepRecent,
         archiveMode: entry.archiveMode === 'manual' ? 'manual' : 'auto',
+        archiveUseMemoryApi: entry.archiveUseMemoryApi === true,
+        archiveMaxTokens: resolveStoryArchiveMaxTokens(entry.archiveMaxTokens),
         archiveStrategy: entry.archiveStrategy === 'vector' ? 'vector' : 'summary',
         archives: Array.isArray(entry.archives) ? entry.archives : [],
         selectedWorldbookIds: Array.isArray(entry.selectedWorldbookIds) ? entry.selectedWorldbookIds.filter(Boolean) : [],
@@ -1002,8 +1011,9 @@ export const buildStoryIdentityGuard = (
         '- 生成回复的一方不属于故事人物。系统指令为方便表达而出现的“你”，只是执行语法，不能据此把生成端写进故事，也不能把故事里的“你”解释成生成端自己。',
         '- 用户最新输入仍按实际句法辨认说话人与受话人；但在最终输出的叙事旁白、场景条和关系面板中，未另行点名的“你／你的”只允许指用户侧剧情身份。',
         perspectiveRule,
-        '- 剧场时间线锚点：<scene_header><time> 只承接本剧场「当前剧情／常驻事件盒／上一层剧场正文」已确立的故事时间，并优先执行用户在本轮明确写出的时间推进或新日期设定（如“推进剧情到X天后”“现在是X月X日”）；角色资料与既有记忆里的日期只代表人物过去背景，不得覆盖本剧场的时间线。',
-        '- 历史助手回复只是已经发生的旧剧情：继承事实，不继承它过去使用的第一、第二或第三人称。当前启用的人称模式是本轮唯一标准。',
+        '- 剧场时间线锚点：<scene_header><time> 只承接本剧场「当前剧情／常驻事件盒／最近已发生的剧情正文」已确立的故事时间，并优先执行用户在本轮明确写出的时间推进或新日期设定（如“推进剧情到X天后”“现在是X月X日”）；角色资料与既有记忆里的日期只代表人物过去背景，不得覆盖本剧场的时间线。',
+        '- 历史助手回复只是已经发生的旧剧情：继承事实，不继承它过去使用的第一、第二或第三人称。历史消息的角色区分只用于理解上下文，不是正文格式。当前启用的人称模式是本轮唯一标准。只输出本轮新剧情，不复述历史消息标签。',
+        '- 历史中的独立【剧情时间：…】是输入用的时间标记，不是输出格式。若使用 <scene_header> 场景条，当前时间只写在其中的 <time>，地点只写在 <place>；正文前后不要重复打印时间标记或历史标签。正文中自然提及日期、时间和地点不受限制。',
     ].join('\n');
 };
 
@@ -1406,9 +1416,9 @@ const formatTaggedStoryFragment = (fragment: string): string => {
     return clean;
 };
 
-/** 将模型的 XML 风格排版协议变成纯文本展示块；原始消息仍原样参与下一轮上下文。 */
+/** 将模型的 XML 风格排版协议变成纯文本展示块；只清理展示副本，不改写历史原文。 */
 export const parseStoryDisplayBlocks = (content: string): StoryDisplayBlock[] => {
-    const source = String(content || '');
+    const source = cleanStoryRuntimeScaffolding(String(content || ''));
     const blocks: StoryDisplayBlock[] = [];
     const topLevel = /<(scene_header|story_text|backstage|mind_weather|worldline|world_line|shot_debts|mini_theater|reply_choices|affinity_panel)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
     let cursor = 0;
@@ -1482,14 +1492,26 @@ export const formatActorRecentMessages = (
     return `### ${char.name} 最近携带的专属原文上下文（${messages.length} 条）\n以下记录只属于「${char.name}」与原互动对象「${originalUser}」，不得并入其他角色的经历。${identityReminder}\n${rows.join('\n')}`;
 };
 
+/** Reject a label-only completion even if it carries a fictional date or empty markup. */
+export function cleanStoryGeneratedReply(text: string): string {
+    const cleaned = cleanStoryRuntimeScaffolding(text);
+    if (cleaned !== text && !cleaned.replace(/【剧情时间：[^】]*】|<scene_header\b[^>]*>[\s\S]*?<\/scene_header>|<[^>]*>/gi, '').trim()) {
+        throw new Error('模型只返回了历史标签，未生成剧情正文；本轮未保存，请重试');
+    }
+    return cleaned;
+}
+
 export const buildStoryHistory = (messages: Message[], includeStoryDates = false): StoryApiMessage[] => messages
     .filter(message => !message.metadata?.theaterArchived && message.role !== 'system')
     .sort((a, b) => a.timestamp - b.timestamp)
     .map(message => {
         const date = includeStoryDates && storyFloorDate(message);
-        const text = String(message.content || '');
-        return { role: message.role as StoryApiRole, content: date ? `【剧情时间：${date}】\n${text}` : text };
-    });
+        const text = message.role === 'assistant' ? cleanStoryRuntimeScaffolding(String(message.content || '')) : String(message.content || '');
+        // The scene itself already conveys this date. Keep a separate marker only
+        // for manual overrides or floors without a recognized scene clock.
+        const needsDate = date && date !== sceneStoryTime({ role: message.role, content: text });
+        return { role: message.role as StoryApiRole, content: needsDate ? `【剧情时间：${date}】\n${text}` : text };
+    }).filter(message => message.content.trim());
 
 /** 仅当最后一条剧场消息是尚未得到回复的用户推进时，提供中断续跑输入。 */
 export const getPendingStoryRetryInput = (messages: Message[]): string => {

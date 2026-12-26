@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, DownloadSimple, LockSimple, UploadSimple, UserCircle } from '@phosphor-icons/react';
 import { DB } from '../../../utils/db';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
-import { storyTheaterThreadId } from '../../../utils/storyTheater';
+import { DEFAULT_STORY_ARCHIVE_MAX_TOKENS, resolveStoryArchiveMaxTokens, storyTheaterThreadId } from '../../../utils/storyTheater';
 import TokenImg from '../../os/TokenImg';
 import type { CharacterProfile, StoryTheaterEntry, StoryTheaterMask, StoryTheaterPreset, UserProfile } from '../../../types';
 import { dedupeTheaterWorldbooks, downloadStoryPreset, estimateStoryTokens, getPresetPromptStats, resolveStoryPresetDocument, resolveStoryTheaterMask, hasStoryTheaterParticipant } from '../../../utils/storyTheater';
@@ -137,6 +137,11 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                     <div><div className='text-sm font-semibold'>归档方式</div><div className='mt-2 grid grid-cols-3 p-1 rounded-xl bg-slate-200'>
                         {(['summary', 'vector', 'manual'] as const).map(mode => <button key={mode} disabled={summarizing || !!draft.pendingArchiveReview} onClick={() => setDraft(current => ({ ...current, archiveMode: mode === 'manual' ? 'manual' : 'auto', archiveStrategy: mode === 'vector' ? 'vector' : 'summary' }))} className={`py-2 rounded-lg text-[11px] font-bold ${(draft.archiveMode === 'manual' ? mode === 'manual' : mode === draft.archiveStrategy) ? 'bg-white shadow-sm' : 'text-slate-500'}`}>{mode === 'summary' ? '事件盒' : mode === 'vector' ? '独立向量' : '手动总结'}</button>)}
                     </div></div>
+                    <div className='grid grid-cols-2 gap-3'>
+                        <label className='min-w-0'><span className='block mb-2 text-xs text-slate-500'>事件盒总结 API</span><select disabled={summarizing || saving} value={draft.archiveUseMemoryApi ? 'memory' : 'main'} onChange={event => update('archiveUseMemoryApi', event.target.value === 'memory')} className='w-full px-2 py-2.5 rounded-xl bg-white border border-slate-200 text-xs'><option value='main'>主 API</option><option value='memory'>记忆宫殿副 API</option></select></label>
+                        <label><span className='block mb-2 text-xs text-slate-500'>总结最大输出（Token）</span><input disabled={summarizing || saving} type='number' min={1024} max={32000} step={1} value={draft.archiveMaxTokens === 0 ? '' : draft.archiveMaxTokens ?? DEFAULT_STORY_ARCHIVE_MAX_TOKENS} onChange={event => update('archiveMaxTokens', Number(event.target.value))} onBlur={() => update('archiveMaxTokens', resolveStoryArchiveMaxTokens(draft.archiveMaxTokens))} className='w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm' /></label>
+                    </div>
+                    <p className='text-xs leading-5 text-slate-500'>仅影响本剧情的事件盒总结与校对提取，不影响续写。副 API 未配置时使用主 API；独立向量仍使用记忆宫殿配置。输出上限默认 12000，并非每次实际消耗。</p>
                     <div className='flex items-center justify-between gap-4'>
                         <div><div className='text-sm font-semibold'>归档前确认</div><p className='mt-1 text-xs leading-5 text-slate-500'>{draft.pendingArchiveReview ? '请先确认或放弃当前草稿，再更换归档方式。' : '先校对提取的记忆，可修改剧情日期、拆开或增删条目，确认后再用于续写。'}</p></div>
                         <fieldset disabled={!!draft.pendingArchiveReview}><Toggle label='归档前确认' value={!!draft.archiveReviewEnabled} onChange={value => update('archiveReviewEnabled', value)} /></fieldset>

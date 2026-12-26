@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cachedEmojiOriginal, emojiCacheName, loadEmojiOriginal } from './emojiOriginals';
+import { bundledSullyStickerUrl, cachedEmojiOriginal, emojiCacheName, loadEmojiOriginal } from './emojiOriginals';
 import { checkEmoji, scanEmojiLibrary } from './emojiHealth';
 import { prepareEmojiExport } from './emojiExport';
 import { DB } from './db';
 import JSZip from 'jszip';
 import { legacyStickerLinks, portableEmojiRow } from './emojiBackup';
+import { reportOfflineStickerResult, saveOfflineStickers } from './emojiOffline';
+import * as analytics from './analytics';
+import { getBlobForRef } from './blobRef';
 
 const url = 'https://example.test/cat.gif';
 const bytes = 'GIF89a-animated-original';
@@ -28,6 +31,54 @@ beforeEach(() => {
     });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('loads the private bundled preset before contacting any CDN', async () => {
+    const preset = 'https://cdn.jsdelivr.net/gh/qegj567-cloud/SullyOS-assets@main/bgm/SULLY/see.png';
+    vi.stubEnv('VITE_PRIVATE_BUNDLED_STICKERS', '1');
+    try {
+        network.mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'image/png' } }));
+        expect((await loadEmojiOriginal(preset)).blob).toBeDefined();
+        expect(network.mock.calls[0][0]).toBe(bundledSullyStickerUrl(preset));
+        expect(network).toHaveBeenCalledTimes(1);
+        expect(bundledSullyStickerUrl('https://other.test/see.png', true)).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); }
+});
+
+it('saves fetched originals permanently, without deleting failed links or changing group', async () => {
+    const good = { name: 'offline-good', url, categoryId: 'old-group' };
+    const bad = { name: 'offline-bad', url: 'https://example.test/bad.png', categoryId: 'old-group' };
+    await DB.saveEmoji(good.name, good.url, good.categoryId);
+    await DB.saveEmoji(bad.name, bad.url, bad.categoryId);
+    network.mockImplementation(async input => String(input) === url ? new Response(bytes, { headers: { 'Content-Type': 'image/gif' } }) : new Response(null, { status: 404 }));
+    const progress = vi.fn();
+    const result = await saveOfflineStickers([good, bad], new AbortController().signal, progress);
+    expect(result).toEqual({ saved: 1, failed: 1, skipped: 0, total: 2 });
+    const rows = await DB.getEmojis();
+    const saved = rows.find(row => row.name === good.name)!;
+    expect(saved).toMatchObject({ categoryId: good.categoryId, offlineSourceUrl: url });
+    expect(await (await getBlobForRef(saved.url))!.text()).toBe(bytes);
+    expect(rows.find(row => row.name === bad.name)).toEqual(bad);
+    expect(portableEmojiRow('emojis', saved, legacyStickerLinks([saved])).url).toBe(saved.url);
+    const track = vi.spyOn(analytics, 'trackEvent').mockImplementation(() => {});
+    reportOfflineStickerResult(result, false);
+    expect(track).toHaveBeenCalledWith('保存表情原图到本机', { 结果: '部分完成' });
+    expect(track).toHaveBeenCalledTimes(1);
+    track.mockRestore();
+    await DB.deleteScannedEmojis([saved, bad]);
+});
+
+it('exports real cached remote bytes with source identity only in offline mode', async () => {
+    network.mockResolvedValue(new Response(bytes, { headers: { 'Content-Type': 'image/gif' } }));
+    const row = { name: 'remote', url };
+    const pack = await prepareEmojiExport([row], '离线', [], new AbortController().signal, true);
+    const zip = await JSZip.loadAsync(await pack.blob.arrayBuffer());
+    const { items } = JSON.parse(await zip.file('sully-stickers.json')!.async('string'));
+    expect(items[0]).toMatchObject({ sourceUrl: url, name: row.name });
+    expect(await zip.file(items[0].path)!.async('string')).toEqual(bytes);
+    const bad = 'https://example.test/failed.png';
+    network.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(prepareEmojiExport([{ name: '不可读', url: bad }], '离线', [], new AbortController().signal, true)).rejects.toThrow('离线包未生成');
+});
 
 it('shares an in-flight fetch and persists original bytes for offline display, scanning and export', async () => {
     network.mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'image/gif' } }));

@@ -1,8 +1,8 @@
-import type { APIConfig, Message, StoryArchiveReviewDraft, StoryArchiveReviewItem, StoryTheaterArchive, StoryTheaterEntry } from '../types';
+import type { Message, StoryArchiveReviewDraft, StoryArchiveReviewItem, StoryTheaterArchive, StoryTheaterEntry } from '../types';
 import { DB, openDB } from './db';
 import { crc32 } from './crc32';
 import { makeStoryTheaterId, selectStoryArchiveBatch, storyTheaterThreadId } from './storyTheater';
-import { acquireArchiveLock, generateStoryArchiveSummary, resolveTheaterEntryCharMeta } from './storyTheaterArchive';
+import { acquireArchiveLock, generateStoryArchiveSummary, parseStoryArchiveReviewRows, resolveTheaterEntryCharMeta, type StoryArchiveApiSource } from './storyTheaterArchive';
 import { runMemoryTransaction, txRequest, vecForStorage } from './memoryPalace/db';
 import type { EmbeddingConfig, MemoryNode, MemoryVector, RemoteVectorConfig } from './memoryPalace/types';
 import { vectorizeAndStore } from './memoryPalace/vectorStore';
@@ -12,7 +12,6 @@ import { storyArchiveTimeContext, storyArchiveFloorTimes } from './storyChronolo
 import { autoShareRecipient, groupDatedStoryItems, storyDateKey } from './storyMemoryDates';
 import { hasRunnableMemoryPalaceLlm } from './memoryPalace/pipeline';
 
-type ReviewApi = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model'>;
 type VectorEntry = { node: MemoryNode; vector: MemoryVector };
 
 function storyRows(rows: Message[], entryId: string): Message[] {
@@ -48,15 +47,7 @@ function verifySource(entry: StoryTheaterEntry, rows: Message[], draft: StoryArc
 }
 
 function parseItems(raw: string): StoryArchiveReviewItem[] {
-    let result: unknown;
-    try {
-        result = JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1'));
-    } catch (error) { throw new Error('模型未返回完整的逐条事件与剧情时间，原文仍未归档', { cause: error }); }
-    if (!Array.isArray(result) || !result.length || result.some(row => !row || typeof row.content !== 'string'
-        || !row.content.trim() || typeof row.storyDate !== 'string')) {
-        throw new Error('模型未返回完整的逐条事件与剧情时间，原文仍未归档');
-    }
-    return result.map(row => ({ id: makeStoryTheaterId(), content: row.content.trim(), storyDate: row.storyDate.trim() }));
+    return parseStoryArchiveReviewRows(raw).map(row => ({ id: makeStoryTheaterId(), ...row }));
 }
 
 async function freshEntry(id: string): Promise<StoryTheaterEntry> {
@@ -103,7 +94,7 @@ async function withReviewLock<T>(entryId: string, work: () => Promise<T>): Promi
 }
 
 /** Extract once. Until confirmation only the editable draft exists, and original floors remain visible. */
-export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigger: 'auto' | 'manual'): Promise<StoryTheaterEntry | null> {
+export function prepareStoryArchiveReview(entryId: string, apiSource: StoryArchiveApiSource, trigger: 'auto' | 'manual'): Promise<StoryTheaterEntry | null> {
     return withReviewLock(entryId, async () => {
         const entry = await freshEntry(entryId);
         if (entry.pendingArchiveReview) return entry;
@@ -115,6 +106,7 @@ export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigg
         const batch = trigger === 'auto' ? selectStoryArchiveBatch(rows, entry.archiveAfter, entry.archiveKeepRecent ?? 5) : rows;
         if (!batch.length) return null;
         if (trigger === 'manual' && batch[batch.length - 1].role !== 'assistant') throw new Error('请等本轮回复完成后再总结');
+        const api = typeof apiSource === 'function' ? apiSource(entry) : apiSource;
         if (trigger === 'auto' && entry.archiveStrategy === 'vector' && !hasRunnableMemoryPalaceLlm(api)) {
             throw new Error('请在记忆宫殿设置补全提取用的副 API，或配置可用的主 API。原文仍未归档');
         }
@@ -122,7 +114,7 @@ export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigg
         // Once a batch has been queued for automatic sharing, unpacking it must not
         // silently share a regenerated version again. Manual conversion is still possible.
         const eligible = recipient && !batch.some(row => row.metadata?.theaterAutoShareQueued) ? recipient : undefined;
-        const items = parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous, !!recipient));
+        const items = parseItems(await generateStoryArchiveSummary(entry.title, batch, api, resolveTheaterEntryCharMeta(entry), true, time.fork, time.previous, !!recipient, entry.archiveMaxTokens));
         const days = new Set([...storyArchiveFloorTimes(entry, history, batch).values()].map(storyDateKey).filter(Boolean));
         const draft: StoryArchiveReviewDraft = {
             id: makeStoryTheaterId(), revision: 0, strategy: trigger === 'manual' ? 'summary' : entry.archiveStrategy,
@@ -134,7 +126,8 @@ export function prepareStoryArchiveReview(entryId: string, api: ReviewApi, trigg
         return changeEntry(entryId, ['messages'], async (fresh, tx) => {
             if (fresh.pendingArchiveReview) return fresh;
             if (fresh.archiveReviewEnabled !== entry.archiveReviewEnabled || autoShareRecipient(fresh) !== recipient || (fresh.archiveMode ?? 'auto') !== trigger || fresh.archiveStrategy !== entry.archiveStrategy
-                || fresh.title !== entry.title || fresh.archiveAfter !== entry.archiveAfter || fresh.archiveKeepRecent !== entry.archiveKeepRecent) {
+                || fresh.title !== entry.title || fresh.archiveAfter !== entry.archiveAfter || fresh.archiveKeepRecent !== entry.archiveKeepRecent
+                || fresh.archiveUseMemoryApi !== entry.archiveUseMemoryApi || fresh.archiveMaxTokens !== entry.archiveMaxTokens) {
                 throw new Error('剧情归档设置已变更，草稿未保存');
             }
             verifySource(fresh, await readHistory(tx, entryId), draft);

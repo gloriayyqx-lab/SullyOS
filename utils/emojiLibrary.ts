@@ -11,8 +11,8 @@ import { processImageToBlob } from './file';
 import { normalizeLlmBaseUrl } from './llmEndpoint';
 
 export type ImportSticker = { name: string; group: string } & (
-    | { read: () => Promise<Blob>; url?: never; fromPack?: boolean }
-    | { url: string; read?: never; fromPack?: never }
+    | { read: () => Promise<Blob>; url?: never; fromPack?: boolean; sourceUrl?: string }
+    | { url: string; read?: never; fromPack?: never; sourceUrl?: never }
 );
 export interface StickerFiles {
     items: ImportSticker[];
@@ -61,7 +61,7 @@ export async function openStickerFiles(files: File[]): Promise<StickerFiles> {
             closers.push(() => reader.close());
             const entries = (await reader.getEntries()).filter((e) => !e.directory);
             const manifest = entries.find((e) => e.filename === packManifest);
-            const labels = new Map<string, { name: string; group: string }>();
+            const labels = new Map<string, { name: string; group: string; sourceUrl?: string }>();
             if (manifest) {
                 if (manifest.uncompressedSize > 8 * 1024 * 1024) throw new Error('表情分组清单过大');
                 const data = JSON.parse(await manifest.getData(new TextWriter()));
@@ -69,7 +69,7 @@ export async function openStickerFiles(files: File[]): Promise<StickerFiles> {
                     throw new Error('表情包清单格式无法读取');
                 for (const row of data.items) {
                     if (typeof row?.name !== 'string' || typeof row.group !== 'string') continue;
-                    if (typeof row.path === 'string') labels.set(row.path, row);
+                    if (typeof row.path === 'string') labels.set(row.path, { name: row.name, group: row.group, sourceUrl: data.version === 2 && typeof row.sourceUrl === 'string' && isRemoteEmoji(row.sourceUrl) ? row.sourceUrl : undefined });
                     else if (data.version === 2 && typeof row.url === 'string' && isRemoteEmoji(row.url)) {
                         items.push({ name: row.name, group: row.group, url: row.url });
                     }
@@ -91,6 +91,7 @@ export async function openStickerFiles(files: File[]): Promise<StickerFiles> {
                 items.push({
                     name: label?.name.trim() || base(name),
                     fromPack: !!label,
+                    ...(label?.sourceUrl ? { sourceUrl: label.sourceUrl } : {}),
                     group: label?.group.trim() || path.slice(0, -1).join(' / ') || base(file.name),
                     read: () => entry.getData(new BlobWriter(mime), { checkSignature: true }),
                 });
@@ -188,6 +189,7 @@ export async function importSticker(
             throw new Error('图片无法打开');
     } else if (!isRemoteEmoji(item.url)) throw new Error('表情链接无效');
     const hash = image ? await hashBlob(image) : item.url!;
+    const sourceUrl = image && item.fromPack && item.sourceUrl && isRemoteEmoji(item.sourceUrl) ? item.sourceUrl : undefined;
     return withSharedAssetLock('shared', async () => {
         const token = image ? (await putImageBlobDeduped(image)).token : item.url!;
         const source = workshop && image ? {
@@ -212,6 +214,14 @@ export async function importSticker(
                             return;
                         }
                         const previous = known.get(name);
+                        if (sourceUrl && suffix === 1 && stickerLink(old) === sourceUrl) {
+                            // Explicit offline archive of this exact link: repair the existing
+                            // row in place, preserving the user's current folder and flags.
+                            const { backupSourceUrl: _legacy, ...rest } = old;
+                            table.put({ ...rest, url: token, contentHash: hash, offlineSourceUrl: sourceUrl });
+                            result = { name, duplicate: false };
+                            return;
+                        }
                         if (
                             old.url === token ||
                             stickerLink(old) === hash || old.contentHash === hash ||
@@ -235,7 +245,7 @@ export async function importSticker(
                             return;
                         }
                         if (!target.result) cats.add(group);
-                        table.add({ name, url: token, categoryId: group.id, ...source, ...(image && { contentHash: hash }) });
+                        table.add({ name, url: token, categoryId: group.id, ...source, ...(image && { contentHash: hash }), ...(sourceUrl && { offlineSourceUrl: sourceUrl }) });
                         result = { name, duplicate: false };
                     };
                 };

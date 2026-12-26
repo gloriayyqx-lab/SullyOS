@@ -49,6 +49,28 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('虚构分支归档前确认', () => {
+    it('validates every long-story batch before saving a single review draft or archive flag', async () => {
+        await addFloor('user', '第二次推进');
+        await addFloor('assistant', '乙'.repeat(25000));
+        request.mockResolvedValueOnce(completion(JSON.stringify(proposal))).mockResolvedValueOnce(completion('[{"storyDate":"永宁三年","content":"未完成'));
+        await expect(generate()).rejects.toThrow('第 2/2 批失败');
+        expect((await current()).pendingArchiveReview).toBeUndefined();
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        expect(request).toHaveBeenCalledTimes(2);
+        request.mockReset().mockResolvedValueOnce(completion(JSON.stringify(proposal))).mockResolvedValueOnce(completion(JSON.stringify([{ storyDate: '', content: '后续事件' }])));
+        const draft = await generate();
+        expect(draft.items.map(row => row.content)).toEqual(['师兄还玉。', '后续事件']);
+        expect((await rows()).every(row => !row.metadata?.theaterArchived)).toBe(true);
+        expect(request).toHaveBeenCalledTimes(2);
+    });
+    it('reads the current saved API selection and output budget for review extraction', async () => {
+        await DB.saveStoryTheater({...entry, archiveUseMemoryApi: true, archiveMaxTokens: 8192});
+        const secondary = {...api, model: 'secondary'};
+        const result = await prepareStoryArchiveReview(entry.id, fresh => fresh.archiveUseMemoryApi ? secondary : api, 'manual');
+        expect(result?.pendingArchiveReview?.items).toHaveLength(1);
+        expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ model: 'secondary', max_tokens: 8192 });
+        expect(request).toHaveBeenCalledTimes(1);
+    });
     it('自动共享复用归档草稿，按场景日期分开，为接收角色留回执位置且保留真实时间', async () => {
         entry = {...entry, archiveReviewEnabled:false, autoShareStoryMemory:true, characterIds:['actor']};
         await DB.saveStoryTheater(entry);

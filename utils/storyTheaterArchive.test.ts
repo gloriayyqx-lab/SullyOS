@@ -9,6 +9,8 @@ import {
     describeStoryMessageFloorActions,
     generateStoryArchiveSummary,
     parseStoryArchiveSummary,
+    splitStoryArchiveTranscript,
+    resolveStoryArchiveApi,
     regenerateStoryArchiveSummary,
     restoreTrailingOrphanStoryMessages,
     runStoryAutoArchive,
@@ -42,6 +44,51 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('story summary final channel', () => {
+    it('summarizes a polluted opening scene with one authoritative clock and the original body', async () => {
+        const raw = '[上一段剧场正文]\n【剧情时间：2023-11-15 23:30】\n<scene_header><time>2023-11-16 09:20</time><place>教学楼</place></scene_header>\n正文';
+        await generateStoryArchiveSummary(entry.title, [{...messages[1], content: raw}], api);
+        const text = JSON.parse(fetchMock.mock.calls[0][1].body).messages[1].content;
+        expect(text).toContain('<time>2023-11-16 09:20</time>');
+        expect(text).toContain('正文');
+        expect(text).not.toContain('【剧情时间：');
+        expect(text).not.toContain('[上一段剧场正文]');
+        expect(text).not.toContain('2023-11-15');
+    });
+    it('splits large transcript before requests, preserves pairs, order, preceding dates and original words', async () => {
+        const longRows = [
+            { ...messages[0], content: '第一段用户', metadata: { ...messages[0].metadata, theaterStoryDate: '2023-11-15 23:30' } },
+            { ...messages[1], content: '第一段正文' + '甲'.repeat(13000) },
+            { ...messages[0], id: messages[1].id + 1, content: '第二段用户' },
+            { ...messages[1], id: messages[1].id + 2, content: '第二段正文' + '乙'.repeat(13000) },
+        ] as Message[];
+        fetchMock.mockResolvedValueOnce(response(completion('第一段摘要'))).mockResolvedValueOnce(response(completion('第二段摘要')));
+        await expect(generateStoryArchiveSummary(entry.title, longRows, api)).resolves.toBe('第一段摘要\n\n第二段摘要');
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        const payloads = fetchMock.mock.calls.map(call => JSON.parse(call[1].body).messages[1].content);
+        expect(payloads[0]).toContain('第一段用户');
+        expect(payloads[0]).toContain('甲'.repeat(13000));
+        expect(payloads[0]).not.toContain('第二段用户');
+        expect(payloads[1]).toContain('本批原文开始前最近的剧情时间标记：2023-11-15 23:30');
+        expect(payloads[1]).toContain('第二段用户');
+        expect(payloads[1]).toContain('乙'.repeat(13000));
+        const huge = { role: 'assistant' as const, text: '巨'.repeat(26000), previous: '' };
+        expect(splitStoryArchiveTranscript([huge])).toEqual([[huge]]);
+    });
+    it('keeps forty short floors in a single paid call with a configurable output budget', async () => {
+        const rows = Array.from({length: 40}, (_, i) => ({ ...messages[i % 2], id: i + 1, content: `楼层${i + 1}` + '文'.repeat(200) }));
+        await generateStoryArchiveSummary(entry.title, rows, api, undefined, false, undefined, undefined, false, 8192);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+        expect(payload.max_tokens).toBe(8192);
+        expect(payload.messages[1].content).toContain('楼层40');
+    });
+    it('uses main by default, opt-in memory, main fallback, and the existing vector review route', () => {
+        const memory = { baseUrl: 'https://memory.invalid/v1', apiKey: 'memory-key', model: 'memory-model' };
+        expect(resolveStoryArchiveApi({}, api, memory)).toEqual(api);
+        expect(resolveStoryArchiveApi({archiveUseMemoryApi: true}, api, memory)).toMatchObject(memory);
+        expect(resolveStoryArchiveApi({archiveUseMemoryApi: true}, api, undefined)).toMatchObject(api);
+        expect(resolveStoryArchiveApi({}, api, memory, true)).toMatchObject(memory);
+    });
     it('strips inline thinking and ignores native or typed reasoning, while retaining final text', () => {
         expect(parseStoryArchiveSummary(completion('<thinking>计划</thinking>回家途中他们约定下周再见。'))).toBe('回家途中他们约定下周再见。');
         expect(parseStoryArchiveSummary(completion([{ type: 'thinking', text: '计划' }, { type: 'text', text: '正文' }]))).toBe('正文');
@@ -78,7 +125,7 @@ describe('story archive regeneration', () => {
         expect(payload.messages[1].content).not.toContain('先计划情节');
         expect(payload.messages[1].content).not.toContain('盒外');
         expect(payload.messages[1].content).not.toContain('旧摘要');
-        expect(payload).toMatchObject({ model: 'test', stream: false, max_tokens: 4096 });
+        expect(payload).toMatchObject({ model: 'test', stream: false, max_tokens: 12000 });
         expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(result.archives[0]).toEqual({ ...entry.archives[0], summary: '新摘要' });
         expect(result.archives).toHaveLength(2);

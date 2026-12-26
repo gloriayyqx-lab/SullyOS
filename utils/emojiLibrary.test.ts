@@ -21,6 +21,7 @@ import { ChatPrompts } from './chatPrompts';
 import { buildGroupHistoryBlock } from './groupChat/prompts';
 import { materializeVisionDescriptions } from './visionApi';
 import { patchEmojiOriginal } from './emojiBackup';
+import { storeOfflineSticker } from './emojiOffline';
 
 const gif = new File(
     [
@@ -53,6 +54,36 @@ beforeEach(async () => {
         { emojis: [], emoji_categories: [], messages: [], characters: [] },
         true
     );
+});
+it('round-trips an offline archive into an existing link and restores its original through full and media backups', async () => {
+    const link = 'https://example.test/offline.gif';
+    const group = newPersonalGroup('现有分组');
+    await DB.saveEmojiCategory(group);
+    await DB.saveEmoji('原表情', link, group.id);
+    const row = (await DB.getEmojis())[0];
+    const controller = new AbortController();
+    expect(await storeOfflineSticker(row, gif, controller.signal)).toBe(true);
+    const localized = (await DB.getEmojis())[0];
+    const bytes = new Uint8Array(await gif.arrayBuffer());
+    expect(localized.offlineSourceUrl).toBe(link);
+    const exported = await prepareEmojiExport([localized], '离线表情', [group], controller.signal, true);
+    const zip = await JSZip.loadAsync(await exported.blob.arrayBuffer());
+    const manifest = JSON.parse(await zip.file('sully-stickers.json')!.async('string'));
+    expect(manifest.items[0]).toMatchObject({ sourceUrl: link, name: row.name });
+    expect(await zip.file(manifest.items[0].path)!.async('uint8array')).toEqual(bytes);
+    const full = await JSZip.loadAsync(await (await exportUserSpaces('full','current')).arrayBuffer());
+    const media = await JSZip.loadAsync(await (await exportUserSpaces('media_only','current')).arrayBuffer());
+    await DB.saveEmoji(row.name, link, group.id);
+    const source = await openStickerFiles([new File([new Uint8Array(await exported.blob.arrayBuffer())], exported.fileName)]);
+    try { await importSticker(source.items[0], group, false, new Map()); } finally { await source.close(); }
+    expect(await DB.getEmojis()).toHaveLength(1);
+    expect((await DB.getEmojis())[0]).toMatchObject({ name: row.name, categoryId: group.id, offlineSourceUrl: link });
+    await DB.saveEmoji(row.name, link, group.id);
+    await importUserSpaces(media);
+    expect((await DB.getEmojis())[0]).toMatchObject({ offlineSourceUrl: link, categoryId: group.id });
+    await importUserSpaces(full);
+    expect(await DB.getEmojis()).toHaveLength(1);
+    expect(new Uint8Array(await (await getBlobForRef((await DB.getEmojis())[0].url))!.arrayBuffer())).toEqual(bytes);
 });
 it('reimports the exported ZIP with original GIF bytes, original names and group labels', async () => {
     const group = newPersonalGroup('动物 / 表情');

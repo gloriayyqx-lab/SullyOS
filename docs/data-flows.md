@@ -334,6 +334,7 @@ iOS 包：保留，包括一键部署。WKWebView 没有 Web Push，推送走 AP
 | 地址 | 用途 | 带了什么 | 位置 |
 |---|---|---|---|
 | 模型 API（OpenAI 兼容或 Anthropic） | 所有对话与生成 | 聊天内容、角色设定、世界书、记忆、图片；Key 在请求头 | `hooks/useChatAI.ts:361`，`utils/anthropicApi.ts:223-245` |
+| 用户配置的模型 API | 虚构剧场事件盒总结、校对提取 | 本批剧情原文、时间标记、剧情标题；默认主 API，用户可在本剧情明确选择记忆宫殿副 API，无新增服务商或凭据存储 | `utils/storyTheaterArchive.ts` |
 | 模型 API | 彼方布告板的角色与临时访客决策 | 对应库存、挂单的鱼获摘要含鱼种、体长、星级及已有万圣帽或圣诞帽标记。节日对白和期末彩蛋选项留在本机。 | `utils/vrWorld/fishingCharacter.ts`，`utils/vrWorld/marketNPCs.ts` |
 | 角色对话 API | 存钱罐茶席生成角色留言 | 角色上下文、近期对话节选、店名、餐牌、店员、当日虚构剧情和近期留言。收支流水与预算金额留在本机。 | `apps/BankApp.tsx`，`utils/bank/cafeGuestbook.ts` |
 | Embedding、Rerank | 记忆宫殿 | 记忆文本、Key | `utils/memoryPalace/embedding.ts:138-145`，`rerank.ts:54` |

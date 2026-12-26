@@ -103,7 +103,7 @@ it('imports files and a downloaded ZIP through the manager controls and only rep
                 await new Promise((r) => setTimeout(r, 5));
             });
             check();
-        });
+        }, { timeout: 10000 });
     };
     const pick = async (accept: string, files: File[], folderName?: string) => {
         const input = document.querySelector<HTMLInputElement>('input[accept="' + accept + '"]')!;

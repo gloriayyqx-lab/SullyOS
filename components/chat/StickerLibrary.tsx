@@ -18,6 +18,8 @@ import { useLocalBackHandler } from '../../hooks/useLocalBackHandler';
 import EmojiImage from './EmojiImage';
 import EmojiExportDialog from './EmojiExportDialog';
 import EmojiHealthDialog from './EmojiHealthDialog';
+import EmojiOfflineDialog from './EmojiOfflineDialog';
+import { stickerLink } from '../../utils/emojiOriginals';
 import StickerImportPanel from './StickerImportPanel';
 import StickerPicker from './StickerPicker';
 import { GROUP_FILTER_UNGROUPED, sortCharacterGroups } from '../character/CharacterGroupFilter';
@@ -72,7 +74,7 @@ export default function StickerLibrary({
     const [action, setAction] = useState<'delete' | 'move' | 'group' | 'remove-group' | 'create' | null>(null);
     const [exportItems, setExportItems] = useState<Emoji[]>(),
         [nameItems, setNameItems] = useState<Emoji[]>(),
-        [scan, setScan] = useState<Emoji[]>();
+        [scan, setScan] = useState<Emoji[]>(), [offlineItems, setOfflineItems] = useState<Emoji[]>();
     const [roleId, setRoleId] = useState(characterId),
         [status, setStatus] = useState(''),
         [busy, setBusy] = useState(false);
@@ -136,6 +138,7 @@ export default function StickerLibrary({
     const back = () => {
         if (locked.current) return true;
         if (exportItems) setExportItems(undefined);
+        else if (offlineItems) return true; // The save dialog owns cancellation and waits for in-flight writes.
         else if (scan) setScan(undefined);
         else if (action) setAction(null);
         else if (inspect) setInspect(undefined);
@@ -457,6 +460,9 @@ export default function StickerLibrary({
                                         : '统计中…'}
                                 </strong>
                                 <p>这里统计当前表情库保存的图片和图床缓存，同一份图片只计算一次。</p>
+                                <button disabled={!emojis.some(e => stickerLink(e))} onClick={() => setOfflineItems(emojis.filter(e => stickerLink(e)))}>
+                                    保存全部图床表情到本机
+                                </button>
                                 {measure && (
                                     <>
                                         <dl>
@@ -472,7 +478,7 @@ export default function StickerLibrary({
                                                 </div>
                                             ))}
                                         </dl>
-                                        <p>导出时，{measure.files} 张本地图片随包保存；{measure.links} 条图床表情只带链接。换设备后，链接图片会在查看时重新加载。</p>
+                                        <p>普通导出只携带 {measure.links} 条图床表情的链接；可选择离线包导出全部原图。</p>
                                         <h2>按分组查看</h2>
                                         {groups
                                             .slice()
@@ -581,6 +587,7 @@ export default function StickerLibrary({
                                             >
                                                 导出表情
                                             </button>
+                                            {stickerLink(inspect) && <button onClick={() => { setOfflineItems([inspect]); setInspect(undefined); }}>保存原图到本机</button>}
                                         </div>
                                     </>
                                 )}
@@ -762,6 +769,7 @@ export default function StickerLibrary({
                     }}
                 />
             )}
+            {offlineItems && <EmojiOfflineDialog rows={offlineItems} onClose={() => setOfflineItems(undefined)} onSaved={async () => { await onChange(); refreshScan(); }} />}
         </div>,
         document.body
     );

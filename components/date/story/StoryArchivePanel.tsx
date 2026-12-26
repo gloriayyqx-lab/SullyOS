@@ -9,7 +9,7 @@ import {storySummaryBoxes} from '../../../utils/storySummaryBoxes';
 import {resolveMemoryPalaceLlm} from '../../../utils/memoryPalace/pipeline';
 import {shareOrDownloadFile} from '../../../utils/shareExport';
 import {StoryAppearanceButton} from './StoryTheaterTheme';
-import {buildUnpackStoryArchiveConfirmMessage,getLatestUnpackableStoryArchive,regenerateStoryArchiveSummary,unpackLatestStoryArchive} from '../../../utils/storyTheaterArchive';
+import {buildUnpackStoryArchiveConfirmMessage,getLatestUnpackableStoryArchive,regenerateStoryArchiveSummary,resolveStoryArchiveApi,unpackLatestStoryArchive} from '../../../utils/storyTheaterArchive';
 import {trackEvent} from '../../../utils/analytics';
 import {useConfirmDialog} from '../../../hooks/useConfirmDialog';
 
@@ -74,7 +74,7 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
   }
   running.current=true;setBusy(true);setRegeneratingId(id);setError('');setStatus('正在从这个事件盒的原文重新总结…');
   try{
-   const updated=await regenerateStoryArchiveSummary(entry.id,id,apiConfig);
+   const updated=await regenerateStoryArchiveSummary(entry.id,id,fresh=>resolveStoryArchiveApi(fresh,apiConfig,memoryPalaceConfig.lightLLM));
    onUpdated(updated);setStatus('事件盒已重新总结，续写将使用新摘要。');addToast('事件盒已重新总结','success');
   }catch(e:any){setError(e?.message||'重新总结失败，旧摘要已保留，请重试');setStatus('');}
   finally{running.current=false;setBusy(false);setRegeneratingId(null);}

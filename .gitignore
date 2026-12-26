@@ -104,3 +104,4 @@ xiaohongshu-skills/
 
 # Private Android build artifacts
 /output/private-android/
+/public/sully/private-stickers/

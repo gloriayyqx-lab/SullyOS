@@ -20,6 +20,12 @@ export function legacyStickerLinks(rows: Emoji[]) {
 export function patchEmojiOriginal(current: any, incoming: any) {
     if (!current || !incoming?.url || current.name !== incoming.name) return undefined;
     if (current.contentHash && incoming.contentHash && current.contentHash !== incoming.contentHash) return undefined;
+    // An offline media patch may fill an exact matching legacy link. It is not
+    // a match merely because two stickers happen to have the same name.
+    if (incoming.offlineSourceUrl && incoming.url.startsWith('blobref:') && stickerLink(current) === incoming.offlineSourceUrl) {
+        const { backupSourceUrl: _legacy, ...rest } = current;
+        return { ...rest, url: incoming.url, contentHash: incoming.contentHash, offlineSourceUrl: incoming.offlineSourceUrl };
+    }
     if (current.url && current.url !== incoming.url && current.url !== incoming.backupSourceUrl
         && !(current.contentHash && current.contentHash === incoming.contentHash)) return undefined;
     const source = !current.chibiSource?.projectRef && incoming.chibiSource?.projectRef &&

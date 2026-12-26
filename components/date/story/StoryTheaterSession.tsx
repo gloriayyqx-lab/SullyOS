@@ -8,6 +8,7 @@ import {
     collectStoryRelatedMessageIds,
     describeStoryMessageFloorActions,
     generateStoryArchiveSummary,
+    resolveStoryArchiveApi,
     isStoryMessageArchived,
     restoreTrailingOrphanStoryMessages,
     runStoryAutoArchive,
@@ -39,6 +40,7 @@ import {
     buildStoryArchiveMemoryEnvelope,
     buildStoryMultiAffinityGuide,
     buildStoryHistory,
+    cleanStoryGeneratedReply,
     buildStoryIdentityGuard,
     buildStoryMiniTheaterReminder,
     buildTheaterPersona,
@@ -774,10 +776,8 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         let failureStage: '读取剧情' | '检查配置' | '提取或存储' = '读取剧情';
         try {
             if (entry.archiveReviewEnabled || autoShareRecipient(entry)) {
-                const reviewApi = entry.archiveStrategy === 'vector'
-                    ? resolveMemoryPalaceLlm(memoryPalaceConfig.lightLLM, apiConfig) : apiConfig;
                 setMemoryStatus('正在检查待校对的剧情…');
-                const next = await prepareStoryArchiveReview(entry.id, reviewApi, 'auto');
+                const next = await prepareStoryArchiveReview(entry.id, fresh => resolveStoryArchiveApi(fresh, apiConfig, memoryPalaceConfig.lightLLM, fresh.archiveStrategy === 'vector'), 'auto');
                 if (next?.pendingArchiveReview) {
                     onArchiveSaved(next);
                     onArchiveError(entry, '');
@@ -803,7 +803,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                 if (latestEntry.archiveStrategy === 'summary') {
                     setMemoryStatus(`正在把 ${batch.length} 条正文压成事件盒……`);
                     const time = storyArchiveTimeContext(latestEntry, history, batch);
-                    const summary = await generateStoryArchiveSummary(latestEntry.title, batch, apiConfig, theaterCharMeta, false, time.fork, time.previous);
+                    const summary = await generateStoryArchiveSummary(latestEntry.title, batch, resolveStoryArchiveApi(latestEntry, apiConfig, memoryPalaceConfig.lightLLM), theaterCharMeta, false, time.fork, time.previous, false, latestEntry.archiveMaxTokens);
                     return { strategy: 'summary', batch, summary };
                 }
                 const embedding = memoryPalaceConfig.embedding;
@@ -838,7 +838,8 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             addToast(usedStrategy === 'summary' ? '旧正文已收进事件盒' : '旧正文已存入本剧情专属记忆', 'success');
             return next;
         } catch (error: any) {
-            if (attemptedEntry.archiveReviewEnabled || attemptedEntry.archiveStrategy === 'vector' || autoShareRecipient(attemptedEntry)) failedArchiveThisTurn.current = true;
+            // A failed pre-generation archive must not repeat the same paid work after this reply.
+            failedArchiveThisTurn.current = true;
             if (entry.archiveReviewEnabled || autoShareRecipient(entry)) trackEvent('生成剧情校对草稿失败');
             else if (attemptedEntry.archiveStrategy === 'vector') trackEvent('剧情独立向量归档失败', { 原因: failureStage });
             const reason = String(error?.message || error || '未能完成归档');
@@ -941,10 +942,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             const affinityAwarenessReminder = affinityInputs.map(item => buildStoryAffinityAwarenessReminder(item, item.characterName || '当前角色')).filter(Boolean).join('\n\n');
             const identityGuard = buildStoryIdentityGuard(effectivePreset.document, promptIdentityName, actors.map(actor => actor.name));
             const modelInput = appendStoryAffinityInputs(modelText, affinityInputs);
-            const historyMessages = buildStoryHistory(visibleHistory, !promptEntry.writesToCharacterMemory).map(message => ({
-                ...message,
-                content: '[' + (message.role === 'user' ? promptIdentityName + '给出的推进（用户侧）' : '上一层剧场正文') + ']\n' + message.content,
-            }));
+            const historyMessages = buildStoryHistory(visibleHistory, !promptEntry.writesToCharacterMemory);
             const pendingTurn = { role: 'user' as const, content: modelInput };
             let compiled!: ReturnType<typeof compileStoryPreset>;
             const payload = ContextBuilder.buildWorldbookRequest<StoryApiMessage>({
@@ -1000,10 +998,11 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                 },
                 isReroll ? '重随剧情见面' : assistantOpening ? '剧情见面开场' : '剧情见面生成',
             );
+            const prefill = compiled.assistantPrefill?.content || '';
+            const cleanedGenerated = cleanStoryGeneratedReply(generated);
+            const rawContent = prefill && !cleanedGenerated.startsWith(prefill) ? `${prefill}${cleanedGenerated}` : cleanedGenerated;
             generation.finish(true);
             setCanStop(false);
-            const prefill = compiled.assistantPrefill?.content || '';
-            const rawContent = prefill && !generated.startsWith(prefill) ? `${prefill}${generated}` : generated;
             // 关系绝对值要承接最近一轮，即使那轮刚被折叠进事件盒，也不能回退到 50。
             const previousAssistantContent = [...history].reverse().find(message => message.role === 'assistant')?.content || '';
             const content = affinityEnabled

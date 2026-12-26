@@ -2,7 +2,8 @@
 param(
     [switch]$PrepareOnly,
     [string]$JavaHome = $env:JAVA_HOME,
-    [string]$AndroidSdkRoot = $env:ANDROID_HOME
+    [string]$AndroidSdkRoot = $env:ANDROID_HOME,
+    [string]$StickerProxy = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -100,7 +101,12 @@ try {
         $env:VITE_UMAMI_SCRIPT_URL = ''
         $env:VITE_UMAMI_WEBSITE_ID = ''
         if (-not (Test-Path -LiteralPath 'public/vendor/live2dcubismcore.min.js')) { Write-Warning 'Optional Live2D core is absent. See public/vendor/README.md if you need the bundled offline Live2D runtime.' }
+        & (Join-Path $PSScriptRoot 'prepare-private-stickers.ps1') -ProxyUrl $StickerProxy
+        $env:VITE_PRIVATE_BUNDLED_STICKERS = '1'
         Invoke-Checked 'pnpm' @('run', 'build')
+        foreach ($file in 'see.png','fight.png','w.png','night.png','an.png','sDN.png','wait.png','sorry.png') {
+            if (-not (Test-Path -LiteralPath (Join-Path $root "dist/sully/private-stickers/$file"))) { throw "Build is missing bundled sticker $file" }
+        }
     }
 
     Initialize-PrivateAndroid
