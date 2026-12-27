@@ -726,7 +726,7 @@ const renderCoreContext = async (
         const imp = normalizeUserImpression(char.impression);
         if (imp) {
             context += `### [私密档案: 我眼中的${user.name}] (Private Impression)\n`;
-            context += `(注意：以下内容是你内心对TA的真实看法，不要直接告诉用户，但要基于这些看法来决定你的态度。)\n`;
+            context += `(这是你的私下印象，可能片面或过时，不直接宣读。你可以坚持偏见或改变看法，让它影响自己的感受与反应。判断TA当下的言行以现场为准，不凭印象替TA决定动机或反应。)\n`;
             context += `${formatUserImpression(imp)}\n`;
         }
 

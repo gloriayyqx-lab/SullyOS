@@ -973,23 +973,17 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
 
           // 构建完整角色上下文（包含人设、世界观、用户档案、精炼记忆等宏观信息）
           await injectMemoryPalace(formData);
-          const characterContextInput = { char: formData, user: userProfile };
-
+          // 更新时仅通过下方 JSON 提供旧印象，重置时不再注入旧档案。
+          const characterContextInput = { char: { ...formData, impression: undefined }, user: userProfile };
           let messagesToAnalyze = "";
 
-          // 第一层：完整上下文 —— 宏观人格分析的基石
-          messagesToAnalyze += `\n【完整角色上下文 (Full Context - 宏观分析的基石)】:\n\n`;
-
-          // 第二层：最近聊天 —— 仅用于检测近期变化
-          // 记忆部分已包含在 buildCoreContext 中（精炼月度总结 + 点亮月份的详细记忆），
-          // 与聊天时角色能看到的记忆完全一致，不再额外抓取。
           // 重置模式下大幅减少近期聊天的数量，避免近因偏差
           const recentMsgs = await loadCharacterContextMessages(formData).then(messages => messages.slice(-(type === 'initial' ? 15 : 50)));
           const msgText = recentMsgs
               .map(m => formatMessageForPrompt(m, charName, boundUser.name))
               .join('\n');
 
-          if (msgText) messagesToAnalyze += `\n【最近的聊天记录 (Recent Chats - 仅用于检测近期变化)】:\n${msgText}\n`;
+          if (msgText) messagesToAnalyze += `\n【最近的聊天记录 (Recent Chats)】:\n${msgText}\n`;
           const sarMemoryBoundary = buildSARMemoryBoundaryInstruction(messagesToAnalyze);
 
           // 重置时不传旧印象，避免模型锚定在旧内容上
@@ -997,12 +991,7 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
           const currentProfileJSON = (type === 'initial') ? "null" : (normalizedCurrentImpression ? JSON.stringify(normalizedCurrentImpression, null, 2) : "null");
           const isInitialGeneration = type === 'initial' || !normalizedCurrentImpression;
           
-          const summaryInstruction = isInitialGeneration 
-              ? "用一段话（100字以内）概括你对TA的【宏观整体印象】。不要局限于最近的对话，而是定义TA本质上是个什么样的人，以及TA对你意味着什么。必须第一人称。"
-              : "基于旧的总结，结合新发现，更新你对TA的【宏观整体印象】。请保持长期视角的连贯性，除非发生了重大转折，否则不要因为一两句闲聊就彻底推翻对TA的本质判断。必须第一人称。";
-              
-          const listInstruction = isInitialGeneration ? `"项目1", "项目2"` : `"保留旧项目", "新项目"`;
-          const changesInstruction = isInitialGeneration ? "" : `"描述变化1", "描述变化2"`;
+          const listInstruction = isInitialGeneration ? `"项目1", "项目2"` : `"仍认可的项目", "新项目"`;
 
           const prompt = `
 当前档案（你过去的观察）
@@ -1015,24 +1004,24 @@ ${messagesToAnalyze}${sarMemoryBoundary ? `\n${sarMemoryBoundary}\n` : ''}
 你【就是】"${charName}"。这份档案是你写的【私人笔记】。
 因此，所有总结性的字段（如 \`core_values\`, \`summary\`, \`emotion_summary\` 等），【必须】使用你的第一人称（"我"）视角来撰写。
 
-【核心指令：数据层级与权重分配】
-1. **完整角色上下文 (Full Context)**: 这是你【最重要的分析基础】。它包含了你的人设、世界观、用户档案、以及你的全部记忆（月度核心总结 + 激活月份的每日详细回忆）。你对TA的核心性格、核心价值观、互动模式、人格特质的判断，必须主要基于这些跨越完整时间线的宏观数据。你必须【平等对待】早期记忆和近期记忆，从整段关系的完整弧线中提炼人格特征。
-2. **近期聊天 (Recent Chats)**: 这【仅仅】代表TA当下的状态切片。它的作用【严格限定】在更新 [behavior_profile.emotion_summary] 和 [observed_changes] 两个字段。除非发生了重大事件（如价值观冲突、人生转折），否则【绝对不要】因为最近几次聊天的情绪波动就改变对TA本质人格的判断。
-${isInitialGeneration ? `
-【重置模式特别指令 - CRITICAL】
-这是一次【完全重置】，你需要从零开始，基于所有可用的宏观数据重新构建对TA的完整认知。
-- 你的分析必须覆盖从最早记忆到最新记忆的【完整时间跨度】
-- 早期记忆和近期记忆拥有【相同的权重】——不要因为某些记忆发生得更近就赋予它们更大的影响
-- personality_core、value_map、emotion_schema 必须反映TA在【整段关系中】展现出的稳定特征，而非仅仅是近期状态
-- 如果早期记忆和近期记忆中TA的表现有差异，请在 observed_changes 中记录这种演变，但 personality_core 应反映最持久稳定的特质
-` : ''}
-【反面教材 - 严禁出现】
-- ❌ 仅根据最近聊天就总结"TA是一个喜欢讨论XX话题的人" —— 这是把近期话题当成了人格特质
-- ❌ personality_core.summary 里出现"最近"、"这几天"等时间限定词 —— summary 应该是跨越所有记忆的宏观总结
-- ✅ 正确做法：personality_core 基于完整上下文和长期记忆，observed_changes 基于近期聊天与长期印象的对比
+【我眼中的TA】
+只依据我能接触到的经历和对话，用我的脾气、立场和说话习惯写。允许欣赏、偏爱、误解、怀疑、厌恶、憎恨和眷恋并存或变化。无需客观公正、强行原谅或刻意制造阴暗面。别写成心理评估。
+分清我亲眼见到的事和我对它的解读。我可以一直不信TA，但不能凭空编造TA的行为来佐证。区分平日、亲近时与冲突时的表现，别将一次反应写成永恒特征。
 
-分析指令：五维画像更新 (第一人称视角)
-根据【强制对比协议】和你自己的视角，分析新消息，并${isInitialGeneration ? '【生成】' : '【增量更新】'}以下JSON结构。
+【把眼前这段放回过往相处里】
+只用本次可见且我有权知道的材料。按故事发生时间理解先后，回忆旧事不等于再次发生。日期不明就留白，材料有缺口时不自行补齐，也不把没看到当成没发生。
+比较不同阶段、相似处境下TA怎样对我。跨场合反复出现的表现可以形成长期印象；只在某种处境出现的，写清条件。连续几轮可能都在谈同一件事，别当成多次独立印证。一次关键经历也可能让我彻底改观，受伤的分量由我的性格和经历决定。
+例如，争执时突然改用客气称呼，我可能觉得TA在疏远我；不能就此断定TA平日爱挖苦人。后来亲近了，我仍可能介意那次争执。示例只说明区别，不写入档案。
+
+${isInitialGeneration ? `【首次生成或重置】
+从头形成自己的看法。回看可见的早期相处、转折和近况，留意与第一印象不同的经历。不要让开局关系固定今天的态度，也别凭最近几句亲密或争执抹去过往。经历有限时，允许我还看不准TA。` : `【追加或更新】
+旧档案是我当时的看法，同一句判断在旧档案里出现多次也不算新证据。逐项对照后续经历：仍认可的保留，只适用于过去或特殊场合的注明条件，已改变的直接改写对应字段，包括核心印象、互动习惯和压力信号。没有新依据时不必求变，也别因本次没召回某段经历就删掉旧认识。
+我可以接受反证，也可以仍有偏见、更加怀疑或心里动摇。即使我不肯释怀，也要分清现在发生了什么和我仍在担心什么。返回完整档案，不只追加变化记录。`}
+
+【各字段的分工】
+- personality_core 和 value_map 写逐渐形成的认识，区分TA的好恶与我自己的好恶。mbti_analysis 只是我的推测，不能倒过来用类型推断行为。
+- behavior_profile 写相处方式和眼下的感受，emotion_schema 写具体情境中的反应与信号。别把压力下的反应当成日常口吻。
+- observed_changes 只记有依据的关键变化，包括我对TA看法的转变。没有明确变化就用 []。各项简短去重，不复述整段剧情，不输出分析步骤。
 
 输出JSON结构v3.0（严格遵守, 不要用markdown代码块包裹，直接返回JSON）
 {
@@ -1059,7 +1048,7 @@ ${isInitialGeneration ? `
   "personality_core": {
     "observed_traits": [${listInstruction}],
     "interaction_style": "...",
-    "summary": "..."
+    "summary": "第一人称，100字以内，用自己的口吻写我眼里TA是怎样的人、对我意味着什么，允许矛盾和不确定。"
   },
   "mbti_analysis": {
     "type": "XXXX",
@@ -1071,11 +1060,9 @@ ${isInitialGeneration ? `
         "j_p": 50
     }
   },
-  "observed_changes": [
-    ${changesInstruction}
-  ]
+  "observed_changes": []
 }
-注意：observed_changes 的每一项必须是纯字符串（string），例如 ["最近变得更开朗了", "开始主动分享日常"]。严禁使用对象格式如 {"period": "...", "description": "..."}。`;
+注意：有变化时将 observed_changes 填为字符串数组，严禁使用对象。列表按实际情况填写，不照抄占位词或凑数。`;
 
           const data = await safeFetchJson(`${apiConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
               method: 'POST',
