@@ -410,6 +410,7 @@ function splitLastTurnQueries(messages: Message[]): {
  * @param queryOverride App 自定义上下文（场景、题目等），会与最近一轮对话拼接后一起检索
  */
 export interface RecallRetrievalOptions {
+    storyRecall?: import('./storyRecall').StoryRecall;
     onRecallReceipt?: (ids: string[]) => void;
     explicitEntityAnalysis?: ExplicitEntityAnalysis;
     /** 预留 Resolver 补救 query：只增加检索支路，不替换原始 user spikes。 */
@@ -443,6 +444,7 @@ export async function retrieveMemories(
         try { return await p; }
         finally { retrieveTimings.push({ label, kind, ms: Math.round(performance.now() - t0) }); }
     };
+    const localStoryRecall = () => expandAndFormat([], charId, [], userName, 15, recallOptions);
     let explicitEntityTelemetry: RecallRetrievalTelemetry['explicitEntity'];
     let eventBoxMetadataTelemetry: RecallRetrievalTelemetry['eventBoxMetadata'];
     try {
@@ -558,7 +560,7 @@ export async function retrieveMemories(
 
         if (effectiveSpikes.length === 0 && !contextQuery.trim() && !fallbackQuery.trim()) {
             onTelemetry?.({ outcome: 'empty', reason: 'no_effective_query' });
-            return '';
+            return recallOptions?.storyRecall ? await localStoryRecall() : '';
         }
 
         // ─── 调试日志：打印所有 query ─────────────────────────
@@ -1021,6 +1023,7 @@ export async function retrieveMemories(
         retrieveTimings.push({ label: 'dateResolver', kind: 'IDB', ms: Math.round(performance.now() - dateT0) });
 
         if (results.length === 0) {
+            if (recallOptions?.storyRecall) return await localStoryRecall();
             console.log(`🏰 [Retrieve] 混合搜索 + 日期路径均无结果，跳过记忆注入`);
             onTelemetry?.({
                 outcome: 'empty',
@@ -1146,7 +1149,7 @@ export async function retrieveMemories(
         const anticipations = await tRetrieve('AnticipationDB.getByCharId', 'IDB', AnticipationDB.getByCharId(charId));
 
         // 10. 格式化
-        const formatted = await tRetrieve('expandAndFormat', 'IDB', expandAndFormat(results, charId, anticipations, userName, formatterCap, { omitDates: recallOptions?.omitDates, onRecallReceipt: recallOptions?.onRecallReceipt }));
+        const formatted = await tRetrieve('expandAndFormat', 'IDB', expandAndFormat(results, charId, anticipations, userName, formatterCap, recallOptions));
 
         // ── 汇总打印 ──
         const perfTotal = Math.round(performance.now() - perfRetrieveT0);

@@ -1,3 +1,4 @@
+import { storyRecallOptions } from '../../../utils/memoryPalace/storyRecall';
 import { storyAnchorPrompt } from '../../../utils/storyExtras';
 import {meetingAppearance} from '../../../utils/meetingAppearance';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,7 +20,7 @@ import {
 import { trackEvent } from '../../../utils/analytics';
 import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
 import { autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
-import { storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
+import { currentStoryAnchor, storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
 import { MeetingGeneration } from '../../../utils/meetingGeneration';
 import { throwIfAborted } from '../../../utils/abortSignal';
@@ -684,7 +685,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         return centralId;
     }, [entry, memoryActors, threadId]);
 
-    const buildActorContexts = useCallback(async (query: string): Promise<string> => {
+    const buildActorContexts = useCallback(async (query: string, anchor: string): Promise<string> => {
         const allBookIds = new Set(actors.flatMap(actor => (actor.mountedWorldbooks || []).map(book => book.id)));
         const blocks: string[] = [];
         for (const actor of actors) {
@@ -697,7 +698,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             let recalled = '';
             const embedding = memoryPalaceConfig.embedding;
             if (actor.memoryPalaceEnabled && embedding?.baseUrl && embedding?.apiKey) {
-                const rawRecall = await retrieveMemories(recent, actor.id, embedding, actor.activeBuffs?.[0]?.name, actor.personalityStyle || 'emotional', actor.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, actor.name, undefined, { omitDates: !entry.writesToCharacterMemory || actor.timeAwarenessEnabled === false });
+                const rawRecall = await retrieveMemories(recent, actor.id, embedding, actor.activeBuffs?.[0]?.name, actor.personalityStyle || 'emotional', actor.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, actor.name, undefined, { omitDates: !entry.writesToCharacterMemory || actor.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, actor, anchor, query) });
                 recalled = buildStoryActorMemoryEnvelope(actor.name, rawRecall, userProfile.name, mask.name);
             }
             const theaterActor = { ...actor, memoryPalaceInjection: recalled };
@@ -709,9 +710,9 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             blocks.push(`${core}\n${formatActorRecentMessages(actor, recent, userProfile.name, mask.name)}`.trim());
         }
         return blocks.join('\n\n---\n\n');
-    }, [actors, entry.id, entry.carryCharacterMemory, entry.characterContextLimits, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
+    }, [actors, entry.id, entry.carryCharacterMemory, entry.storyMemoryDates, entry.writesToCharacterMemory, entry.characterContextLimits, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
 
-    const buildMaskMemoryContext = useCallback(async (query: string): Promise<string> => {
+    const buildMaskMemoryContext = useCallback(async (query: string, anchor: string): Promise<string> => {
         if (!entry.carryCharacterMemory || !mask.characterId) return '';
         const maskCharacter = characters.find(char => char.id === mask.characterId);
         if (!maskCharacter) return '';
@@ -720,7 +721,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         let recalled = '';
         const embedding = memoryPalaceConfig.embedding;
         if (maskCharacter.memoryPalaceEnabled && embedding?.baseUrl && embedding?.apiKey) {
-            const rawRecall = await retrieveMemories(recent, maskCharacter.id, embedding, maskCharacter.activeBuffs?.[0]?.name, maskCharacter.personalityStyle || 'emotional', maskCharacter.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, maskCharacter.name, undefined, { omitDates: !entry.writesToCharacterMemory || maskCharacter.timeAwarenessEnabled === false });
+            const rawRecall = await retrieveMemories(recent, maskCharacter.id, embedding, maskCharacter.activeBuffs?.[0]?.name, maskCharacter.personalityStyle || 'emotional', maskCharacter.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, maskCharacter.name, undefined, { omitDates: !entry.writesToCharacterMemory || maskCharacter.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, maskCharacter, anchor, query) });
             recalled = buildStoryActorMemoryEnvelope(maskCharacter.name, rawRecall, userProfile.name, mask.name);
         }
         const skipWorldbookIds = new Set([
@@ -733,7 +734,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             headerOverride: `[你当前身份的既有记忆：${maskCharacter.name}]`,
         }, { worldbookScene: 'apps.storyTheater', skipTimeAwareness: true }));
         return `${core}\n${formatActorRecentMessages(maskCharacter, recent, userProfile.name, mask.name)}`.trim();
-    }, [actors, characters, entry.id, entry.carryCharacterMemory, entry.characterContextLimits, mask.characterId, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
+    }, [actors, characters, entry.id, entry.carryCharacterMemory, entry.storyMemoryDates, entry.writesToCharacterMemory, entry.characterContextLimits, mask.characterId, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
 
     const independentRecall = useCallback(async (query: string, recent: Message[], activeEntry: StoryTheaterEntry = entry): Promise<string> => {
         if (activeEntry.writesToCharacterMemory || !activeEntry.archives.some(archive => archive.strategy === 'vector')) return '';
@@ -928,9 +929,10 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             const visibleHistory = history.filter(message => !mirrorArchived(message, promptEntry));
 
             throwIfAborted(generation.signal);
+            const recallAnchor = currentStoryAnchor(promptEntry, history);
             const [actorContext, maskMemoryContext, vectorRecall] = await generation.wait(Promise.all([
-                buildActorContexts(modelText),
-                buildMaskMemoryContext(modelText),
+                buildActorContexts(modelText, recallAnchor),
+                buildMaskMemoryContext(modelText, recallAnchor),
                 independentRecall(modelText, visibleHistory.slice(-8), promptEntry),
             ]));
             const summaries = storySummaryBoxes(promptEntry.archives).map((box, index) => `事件盒 ${index + 1}：${box.summary}`).join('\n\n');

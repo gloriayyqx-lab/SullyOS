@@ -1,3 +1,5 @@
+import { getLocalDateKey } from '../localDate';
+import { storyRecallRows, type StoryRecall } from './storyRecall';
 /**
  * Memory Palace — 召回结果格式化（EventBox 感知）
  *
@@ -61,7 +63,7 @@ export async function expandAndFormat(
     userName?: string,
     /** 注入上限。rerank 启用时传 15 + topN，让 rerank 额外召回的不被切。 */
     maxOutputItems: number = DEFAULT_MAX_OUTPUT_ITEMS,
-    options?: { omitDates?: boolean; onRecallReceipt?: (ids: string[]) => void },
+    options?: { storyRecall?: StoryRecall; omitDates?: boolean; onRecallReceipt?: (ids: string[]) => void },
 ): Promise<string> {
     const MAX_OUTPUT_ITEMS = maxOutputItems;
     const omitDates = options?.omitDates === true;
@@ -71,7 +73,7 @@ export async function expandAndFormat(
     const pinnedNodes = allCharNodes.filter(n => n.pinnedUntil && n.pinnedUntil > now && !n.archived);
     const pinnedIds = new Set(pinnedNodes.map(n => n.id));
 
-    if (results.length === 0 && anticipations.length === 0 && pinnedNodes.length === 0) return '';
+    if (!options?.storyRecall && results.length === 0 && anticipations.length === 0 && pinnedNodes.length === 0) return '';
 
     // 1. 按 eventBoxId 去重分组（同一 box 多次命中合并；保留命中里最高分作 box 分）
     //    boxItem: { boxId, topScore, hitNodeIds[] }
@@ -127,6 +129,26 @@ export async function expandAndFormat(
         if (b.score !== a.score) return b.score - a.score;
         return b.createdAt - a.createdAt;
     });
+    if (options?.storyRecall) {
+        const rows = storyRecallRows(allCharNodes, renderItems, charId, options.storyRecall, now, MAX_OUTPUT_ITEMS);
+        const ids = rows.map(row => row.id);
+        try {
+            if (options.onRecallReceipt) options.onRecallReceipt(ids);
+            else recordRecallReceipt(charId, ids);
+        } catch (error) {
+            console.warn('[MemoryPalace] 记录剧场召回回执失败', error);
+        }
+        const wishes = anticipations.filter(item => item.charId === charId &&
+            (item.status === 'active' || item.status === 'anchor') &&
+            (!options.storyRecall?.cutoff || getLocalDateKey(new Date(item.createdAt)) <= options.storyRecall.cutoff));
+        if (!rows.length && !wishes.length) return '';
+        return [
+            '### 记忆宫殿 (Memory Palace)',
+            '以下是按日期摘选的既往经历，日期不改变当前场景。已发生的明确变更优先于开局设定；各项关系分别判断，一种关系的变化不代表其他身份也随之改变。私聊日期不用于推断剧情顺序。',
+            ...rows.map(row => row.line),
+            ...wishes.map(item => '[期盼，尚未发生] ' + item.content),
+        ].join('\n');
+    }
     const finalItems = renderItems.slice(0, MAX_OUTPUT_ITEMS);
     const cutItems = renderItems.slice(MAX_OUTPUT_ITEMS);
 

@@ -2615,6 +2615,7 @@ export interface StoryTheaterEntry {
     characterMemoryDates: Record<string, string>;
     /** 虚构剧场的记忆输入开关；真实陪伴固定为 true。 */
     carryCharacterMemory: boolean;
+    storyMemoryDates?: boolean;
     /** 携带记忆时，每位演员附带的最近原文条数，默认 100。 */
     characterContextLimits: Record<string, number>;
     /** 独立剧场累计多少条未归档正文后触发归档。 */
