@@ -113,6 +113,13 @@ describe('story box → character memory',()=>{
   expect(saved!.memories[1]).toMatchObject({mood:'story',date:'2025-02-03'});expect(saved!.memories[1].palaceMemoryId).toBeUndefined();
   expect(mergePalaceFragmentsIntoMemories(saved!.memories,[saved!.memories[1]])).toEqual(saved!.memories);
  });
+ it('records a skip without embedding or retrying a private scene',async()=>{
+  vi.mocked(extractMemoriesFromBuffer).mockResolvedValueOnce({noKnownEvents:true,memories:[],crossTimeLinks:[],eventBoxHints:[],unpinIds:[],corrections:[]});
+  expect((await call()).receipt).toMatchObject({memoryIds:[],skipped:1});
+  expect((await call()).alreadyConverted).toBe(true);
+  expect(getEmbeddings).not.toHaveBeenCalled();
+  expect(extractMemoriesFromBuffer).toHaveBeenCalledTimes(1);
+ });
  it('keeps inputs retryable on empty extraction or embedding failure',async()=>{
   vi.mocked(extractMemoriesFromBuffer).mockResolvedValueOnce({memories:[],crossTimeLinks:[],eventBoxHints:[],unpinIds:[],corrections:[]});
   await expect(call()).rejects.toThrow('没有提取');

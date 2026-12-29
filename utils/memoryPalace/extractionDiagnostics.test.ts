@@ -27,6 +27,30 @@ describe('the memory extraction error shown in the status bar', () => {
     });
     afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
+    const storyExtract = (items: unknown[]) => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+            choices: [{ message: { content: JSON.stringify(items) }, finish_reason: 'stop' }],
+        }), { headers: { 'Content-Type': 'application/json' } }));
+        return extractMemoriesFromBuffer(messages, 'c', '测试角色', config, '', '用户', [], [], undefined, true);
+    };
+
+    it('distinguishes an explicit unknown scene from an empty response', async () => {
+        expect(await storyExtract([{noKnownEvents: true}])).toMatchObject({noKnownEvents:true, memories:[]});
+        expect(await storyExtract([])).not.toHaveProperty('noKnownEvents');
+    });
+
+    it('rejects invented evidence in character memories', async () => {
+        await expect(storyExtract([{content:'我听说了',room:'living_room',evidence:'not in source'}])).rejects.toThrow('知情原文');
+    });
+
+    it('uses source evidence without retaining the quote as a second memory', async () => {
+        const result = await storyExtract([{content:'我收到消息',room:'living_room',evidence:'private chat text'}]);
+        expect(result.memories).toHaveLength(1);
+        expect(result.memories[0]).not.toHaveProperty('evidence');
+        const body = JSON.parse(String(vi.mocked(globalThis.fetch).mock.calls[0][1]?.body));
+        expect(body.messages[0].content).not.toContain('包含我的感受');
+    });
+
     function report() {
         const reports = vi.mocked(console.error).mock.calls.map(args => args[0]).filter(r => r instanceof ApplicationErrorReport);
         expect(reports).toHaveLength(1);

@@ -109,7 +109,11 @@ export async function convertStoryArchiveToMemory(options:{
   if(char.memoryPalaceEnabled&&(!embedding?.baseUrl||!embedding.model||!embedding.apiKey))throw new Error('该角色已启用记忆宫殿，请先完成向量 API 配置');
   options.onProgress?.('LLM 正在把事件盒整理为角色记忆…');
   const context=`目标角色：${char.name}。用户：${options.userName||'用户'}。用户在剧情中使用的身份：${options.identityName}。\n来源是剧情《${entry.title}》的第三人称事件盒，不是角色亲口说出的对话。只转换目标角色参与或明确知晓的事件；其他人物保持原名，不得把用户扮演的角色当成用户现实身份。保留重要因果和情绪，不补写摘要里没有的细节。\n这是剧情经历，不得记成现实发生的共同经历。程序会统一添加剧情来源标题，正文直接叙述经历，不重复写“在剧情《${entry.title}》中”。用户指定归档日期为 ${date}，日期由程序单独保存，正文不要重复该事件的年月日。摘要明确记录了实际发生时分时，仅用 HH:mm 表示该事件时间；未明确时分则省略，不推测。消息行首显示的 12:00 仅是归档日期的定位值，绝非事件实际发生时间。正文提及的其他有意义的日期（如约定、生日）仍应保留。不要用故事正文中的虚构日期覆盖指定归档日。`;
-  const extracted=await extractMemoriesFromBuffer(messages,char.id,char.name,{...llm,deferPlateMaintenance:true},context,options.userName,[],[]);
+  const extracted=await extractMemoriesFromBuffer(messages,char.id,char.name,{...llm,deferPlateMaintenance:true},context,options.userName,[],[],undefined,true);
+  if(extracted.noKnownEvents && !extracted.memories.length){
+   const result=await commitStoryMemoryConversion(entry,archive,char,date,[],[],1,options.automatic);
+   return {...result,alreadyConverted:false};
+  }
   if(!extracted.memories.length||extracted.memories.some(node=>typeof node.content!=='string'||!node.content.trim()))throw new Error('没有提取出可用记忆，本事件盒未标记为已转化，可稍后重试');
   const timestamp=storyMemoryDate(date);
   const nodes=extracted.memories.map((node):MemoryNode=>({...node,charId:char.id,content:`【剧情《${entry.title}》的经历】${node.content}`,createdAt:timestamp,lastAccessedAt:Date.now(),pinnedUntil:null,relativeTimeAnchor:undefined,origin:'system'}));

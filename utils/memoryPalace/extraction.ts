@@ -414,6 +414,7 @@ export interface EventBoxHint {
 
 /** 缓冲区提取结果，包含跨时间关联信息 */
 export interface BufferExtractionResult {
+    noKnownEvents?: boolean;
     memories: MemoryNode[];
     /** 新记忆 → 关联的已有记忆 ID 映射（用于 EventBox 绑定） */
     crossTimeLinks: { newMemoryId: string; existingMemoryId: string }[];
@@ -492,6 +493,7 @@ export async function extractMemoriesFromBuffer(
     relatedMemories?: RelatedMemoryRef[],
     pinnedMemories?: PinnedMemoryRef[],
     storyTimes?: ReadonlyMap<number,string>,
+    storyRecipient = false,
 ): Promise<BufferExtractionResult> {
     if (messages.length === 0) return { memories: [], crossTimeLinks: [], eventBoxHints: [], unpinIds: [], corrections: [] };
 
@@ -499,13 +501,15 @@ export async function extractMemoriesFromBuffer(
     if (batches.length > 1) {
         const result: BufferExtractionResult = { memories: [], crossTimeLinks: [], eventBoxHints: [], unpinIds: [], corrections: [] };
         for (const batch of batches) {
-            const next = await extractMemoriesFromBuffer(batch, charId, charName, llmConfig, charContext, userName, relatedMemories, pinnedMemories, storyTimes);
+            const next = await extractMemoriesFromBuffer(batch, charId, charName, llmConfig, charContext, userName, relatedMemories, pinnedMemories, storyTimes, storyRecipient);
+            if (storyRecipient && !next.memories.length && !next.noKnownEvents) throw new Error("剧情记忆分批提取为空，未写入");
             result.memories.push(...next.memories);
             result.crossTimeLinks.push(...next.crossTimeLinks);
             result.eventBoxHints.push(...next.eventBoxHints);
             result.unpinIds.push(...next.unpinIds);
             result.corrections.push(...next.corrections);
         }
+        if (storyRecipient && !result.memories.length) result.noKnownEvents = true;
         return result;
     }
 
@@ -545,9 +549,12 @@ export async function extractMemoriesFromBuffer(
     const role = fictionalDates
         ? `你在为虚构剧场《${charName}》整理剧情档案，档案只根据本分支提供的剧情正文生成。`
         : `你是 ${charName}。根据给定的对话内容，以你的第一人称视角（"我"）提取值得记住的记忆。${contextBlock}`;
+    const recipientRules = `只从事件盒中提取 ${charName} 亲历或实际获知的片段，用第一人称。每条 evidence 必须逐字摘录能证明本人在场、参与或获知的连续原文。逐句核对，不能因同一摘要中出现本人就收录其他人的私下经历，不能以“我不知道……”泄露秘密。转述、猜测、否定、误解、知情时间及范围原样保留。
+重要性只按后果评估，不要求写感受。行动和动机分开，照顾、婚姻、身体吸引、短暂不悦不自动推导出爱、想念、心疼或嫉妒。明确表达的情绪照实保留，未说明则只写事实，mood 用 neutral，两项情感坐标为 0。标签和实体也限于有据且已知的内容。日常用 living_room，明确的亲密互动用 bedroom，人际信息用 user_room，工作用 study，矛盾用 attic，计划用 windowsill。importance 为 1–10。
+整批无本人可知事件时只输出 [{"noKnownEvents":true}]，不生成角色记忆。`;
     const systemPrompt = `${role}${relatedBlock}${pinnedBlock}
 
-${buildRulesBlock(charName, userLabel, includeEntities, !!fictionalDates)}${relatedToRule}${unpinRule}${sarMemoryBoundary ? `\n\n${sarMemoryBoundary}` : ''}${linkDates ? `
+${storyRecipient ? recipientRules : buildRulesBlock(charName, userLabel, includeEntities, !!fictionalDates)}${relatedToRule}${unpinRule}${sarMemoryBoundary ? `\n\n${sarMemoryBoundary}` : ''}${linkDates ? `
 
 ## 相对时间来源
 content 保留原消息的相对时间措辞，不要自行添加日期括号。含“昨天、前天、几天前、上周、上个月、去年”等措辞时，额外输出 relativeTimeSource 字段，值为说出该措辞的原消息编号（例如 "M0"）。系统将以该消息的发送日补注，不使用 date 事件日。不同说话日期的相对时间应拆成不同记忆。没有可靠来源、跨时区语义不明或无法使用同一个参照日时，省略该字段，禁止猜测。` : ''}
@@ -557,7 +564,7 @@ content 保留原消息的相对时间措辞，不要自行添加日期括号。
 严格 JSON 数组，不要 markdown 包裹：
 [
   {
-    "content": "${fictionalDates ? '故事中发生的事件...' : '我视角的记忆...'}",
+    ${storyRecipient ? '"evidence": "摘要中的知情依据原句",\n    ' : ''}"content": "${fictionalDates ? '故事中发生的事件...' : '我视角的记忆...'}",
     "room": "living_room",
     "importance": 5,
     "mood": "neutral",
@@ -572,7 +579,7 @@ ${fictionalDates ? '' : '    "date": "YYYY-MM-DD",'}
 
 ${fictionalDates ? '' : 'date 必填，按该记忆实际发生当天填（参考消息行首的时间戳）。'}
 pinDays 仅在需要置顶时才写，大多数记忆不需要。
-${fictionalDates ? '如果原文只有操作指令、没有任何剧情发生，返回空数组 []。' : '如果对话过于琐碎无值得记忆的内容，返回空数组 []。'}`;
+${storyRecipient ? '' : fictionalDates ? '如果原文只有操作指令、没有任何剧情发生，返回空数组 []。' : '如果对话过于琐碎无值得记忆的内容，返回空数组 []。'}`;
 
     const responseInfo: LlmResponseInfo = {};
     try {
@@ -610,7 +617,20 @@ ${fictionalDates ? '如果原文只有操作指令、没有任何剧情发生，
             throw new Error('记忆提取输出被截断，请降低每批原文数量后重试');
         }
         if (fictionalDates && data.choices?.[0]?.finish_reason === 'content_filter') throw new Error('剧情记忆提取被上游拦截');
-        const parsed = fictionalDates ? parseCompleteExternalMemoryReply(reply) : safeParseJsonArray(reply);
+        const parsed = fictionalDates || storyRecipient ? parseCompleteExternalMemoryReply(reply) : safeParseJsonArray(reply);
+        if (storyRecipient) {
+            if (data.choices?.[0]?.finish_reason === 'content_filter') throw new Error('剧情记忆提取被上游拦截');
+            if (parsed.length === 1 && parsed[0]?.noKnownEvents === true && Object.keys(parsed[0]).length === 1) {
+                return { noKnownEvents: true, memories: [], crossTimeLinks: [], eventBoxHints: [], unpinIds: [], corrections: [] };
+            }
+            const source = messages.map(row => row.content.replace(/^【剧情事件盒摘要，第 [0-9]+ 段】/, '')).join('').replace(/\s/g, '');
+            for (const item of parsed) {
+                const quote = typeof item?.evidence === 'string' ? item.evidence.replace(/\s/g, '') : '';
+                if (!quote || !source.includes(quote) || typeof item.content !== 'string' || !validStoryExtractionItem(item)) {
+                    throw new Error('剧情记忆缺少可核对的知情原文或有效内容，未写入，请重试');
+                }
+            }
+        }
         if (fictionalDates && !parsed.every(validStoryExtractionItem)) {
             throw new Error('模型返回了缺少事件正文或 room 的条目，本批未归档');
         }
