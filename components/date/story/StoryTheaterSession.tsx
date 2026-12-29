@@ -19,7 +19,7 @@ import {
 } from '../../../utils/storyTheaterArchive';
 import { trackEvent } from '../../../utils/analytics';
 import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../utils/storyArchiveReview';
-import { autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
+import { formatStoryWeekday, autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
 import { currentStoryAnchor, storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
 import { MeetingGeneration } from '../../../utils/meetingGeneration';
@@ -245,7 +245,7 @@ export const StoryOutput: React.FC<{ content: string; onChoose?: (text: string) 
             if (block.kind === 'story') return <p key={index} className='font-serif text-[15px] leading-8 text-slate-800 whitespace-pre-wrap'>{block.text}</p>;
             if (block.kind === 'scene') return <section key={index} className='py-4 border-y border-slate-300'>
                 <div className='flex items-center gap-2 text-[9px] tracking-[.22em] uppercase font-bold text-violet-600'><FilmSlate size={14} weight='fill' />{block.title}</div>
-                <div className='mt-3 grid grid-cols-2 gap-x-5 gap-y-3'>{lines.map((line, lineIndex) => <div key={lineIndex} className={line.label === '场面' ? 'col-span-2' : ''}><div className='flex items-center gap-1 text-[9px] font-bold text-slate-400'>{line.label === '时间' ? <Clock size={11} /> : line.label === '地点' ? <MapPin size={11} /> : null}{line.label || '场景'}</div><div className='mt-1 text-[12px] leading-5 text-slate-700'>{line.value}</div></div>)}</div>
+                <div className='mt-3 grid grid-cols-2 gap-x-5 gap-y-3'>{lines.map((line, lineIndex) => <div key={lineIndex} className={line.label === '场面' ? 'col-span-2' : ''}><div className='flex items-center gap-1 text-[9px] font-bold text-slate-400'>{line.label === '时间' ? <Clock size={11} /> : line.label === '地点' ? <MapPin size={11} /> : null}{line.label || '场景'}</div><div className='mt-1 text-[12px] leading-5 text-slate-700'>{line.label === '时间' ? formatStoryWeekday(line.value) : line.value}</div></div>)}</div>
                 {index === relationshipSceneIndex && relationship}
             </section>;
             if (block.kind === 'backstage' || block.kind === 'debts') {

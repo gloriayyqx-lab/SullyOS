@@ -1,5 +1,5 @@
 import type { Message, StoryTheaterEntry } from '../types';
-import { sceneStoryTime } from './storyMemoryDates';
+import { formatStoryWeekday, sceneStoryTime } from './storyMemoryDates';
 
 type StoryDateRow = Pick<Message, 'metadata'> & Partial<Pick<Message, 'role' | 'content'>>;
 
@@ -32,7 +32,7 @@ export function storyTimelinePrompt(entry: StoryTheaterEntry, rows: Message[]): 
     if (!name && !date) return '';
     const lines = ['### 本条虚构故事的时间轴'];
     if (name) lines.push(`当前分支：${name}`);
-    if (date) lines.push(`最近的剧情时间标记：${date}`, '以这个标记为叙事参照，结合之后发生的正文自然推进。本轮用户明确指定的新日期或跳时优先。');
+    if (date) lines.push(`最近的剧情时间标记：${formatStoryWeekday(date)}`, '以这个标记为叙事参照，结合之后发生的正文自然推进。本轮用户明确指定的新日期或跳时优先。');
     return lines.join('\n');
 }
 

@@ -10,6 +10,15 @@ export function storyDateKey(value: unknown): string {
     return parseLocalDateKey(key) ? key : '';
 }
 
+/** Render the story's calendar day without changing the saved clock or free-form dates. */
+export function formatStoryWeekday(value: string): string {
+    const key = storyDateKey(value);
+    const date = key && parseLocalDateKey(key);
+    if (!date) return value;
+    const clock = value.trim().match(/\d{1,2}:\d{2}$/)?.[0];
+    return [key, '星期' + '日一二三四五六'[date.getDay()], clock].filter(Boolean).join(' ');
+}
+
 /** Exact standalone transport labels, not quoted dialogue or ordinary prose. */
 export const stripLegacyStoryHistoryLabel = (text: string): string => text
     .replace(/^[\t ]*\[上一[层段]剧场正文\][\t ]*(?:\r?\n|$)/gm, '');

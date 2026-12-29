@@ -13,6 +13,17 @@ const floor = (id: number, date = '', inherited = false): Message => ({
 });
 
 describe('虚构剧场的叙事日期', () => {
+    it.each([
+        ['2026-06-21 21:30', '2026-06-21 星期日 21:30'],
+        ['2026年6月22日 周六 00:10', '2026-06-22 星期一 00:10'],
+        ['2024-02-29', '2024-02-29 星期四'],
+        ['2026-02-29', '2026-02-29'],
+    ])('formats %s only for the continuation prompt', (raw, expected) => {
+        const rows = [floor(1, raw)];
+        expect(storyTimelinePrompt(entry, rows).split('\n')).toContain('最近的剧情时间标记：' + expected);
+        expect(currentStoryAnchor(entry, rows)).toBe(raw);
+    });
+
     it('uses the most recent floor marker in narrative order even while traveling backwards in time', () => {
         const rows = [floor(1, '登基以后'), floor(2, '登基前夜')];
         expect(currentStoryAnchor(entry, rows)).toBe('登基前夜');
