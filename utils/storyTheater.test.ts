@@ -1,5 +1,5 @@
 import { ContextBuilder } from './context';
-import { autoShareRecipient, shouldInjectStorySceneHeader } from './storyMemoryDates';
+import { autoShareRecipient, sceneStoryTime, shouldInjectStorySceneHeader } from './storyMemoryDates';
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, Message, StoryTheaterPreset, UserProfile } from '../types';
 import { STORY_PRESET_SIMPLE_CHOICES } from '../components/date/story/StoryPresetMaker';
@@ -487,7 +487,7 @@ describe('剧情预设发送器', () => {
             const builtin = BUILTIN_NIGHT_SCREENING_PRESET;
             const ordinary = compileStoryPreset({ ...input, preset: builtin });
             const shared = compileStoryPreset({ ...input, preset: builtin, storyClock: { timeline } });
-            expect(shared).toEqual(ordinary);
+            expect(shared).toEqual({ ...ordinary, messages: [...ordinary.messages, { role: 'system', content: expect.stringContaining('另起同级完整') }] });
             const disabled = { ...builtin, document: { ...builtin.document, prompts: builtin.document.prompts.map(prompt => prompt.id === 'nmj-v3-scene-header' ? { ...prompt, enabled: false } : prompt) } };
             expect(countGuard(compileStoryPreset({ ...input, preset: disabled, storyClock: { timeline } }))).toBe(1);
         });
@@ -500,7 +500,9 @@ describe('剧情预设发送器', () => {
             expect(countGuard(compiled)).toBe(0);
             expect(compiled.messages.filter(message => message.content.includes('补充 <place>当前剧情地点</place>'))).toHaveLength(1);
             const withPlace = { ...customPreset, document: { ...customPreset.document, prompts: [...blank.document.prompts, { ...custom, content: custom.content.replace('</scene_header>', '<place>当前地点</place></scene_header>') }] } };
-            expect(compileStoryPreset({ ...input, preset: withPlace, storyClock: { timeline } })).toEqual(compileStoryPreset({ ...input, preset: withPlace }));
+            const complete = compileStoryPreset({ ...input, preset: withPlace, storyClock: { timeline } });
+            expect(countGuard(complete)).toBe(0);
+            expect(complete.messages.some(message => message.content.includes('另起同级完整'))).toBe(true);
             for (const prompt of [{ ...custom, enabled: false }, { ...custom, content: '<scene_header><time>HH:mm</time></scene_header>' }, { ...custom, role: 'assistant' as const }]) {
                 const modified = { ...blank, document: { ...blank.document, prompts: [...blank.document.prompts, prompt] } };
                 const result = compileStoryPreset({ ...input, preset: modified, storyClock: { timeline }, historyMessages: [{ role: 'assistant', content: '<scene_header><time>2026-03-05 09:00</time></scene_header>' }] });
@@ -905,4 +907,12 @@ describe('本轮关系备注', () => {
         expect(reconciled).toContain('<u_to_c_score>80</u_to_c_score>');
         expect(reconciled).toContain('<u_to_c_delta>+0</u_to_c_delta>');
     });
+});
+
+it('跨日跨城按顺序显示，忽略幕间和无效时间', () => {
+    const first = '<scene_header><time>2026-06-11 21:50</time><place>深圳湾</place></scene_header><story_text>离席。</story_text>';
+    const last = '<scene_header><time>2026-06-15 20:10</time><place>香港上环</place></scene_header><story_text>入座。</story_text>';
+    const content = first + last;
+    expect(parseStoryDisplayBlocks(content).map(block => block.kind)).toEqual(['scene', 'story', 'scene', 'story']);
+    expect(sceneStoryTime({ role: 'assistant', content: content + '<mini_theater>' + first + '</mini_theater><scene_header><time>深夜</time></scene_header>' })).toBe('2026-06-15 20:10');
 });

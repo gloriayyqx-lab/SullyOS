@@ -19,7 +19,7 @@ import { isOutputLimitReason } from './outputLimit';
 import { IS_IOS_PACKAGE } from './iosPackage';
 import { hasReliableMessageTimestamp } from './storyTheaterTimeline';
 import { storyFloorDate } from './storyChronology';
-import { cleanStoryRuntimeScaffolding, sceneStoryTime, storyDateKey } from './storyMemoryDates';
+import { cleanStoryRuntimeScaffolding, storyBlockPattern, sceneStoryTime, storyDateKey } from './storyMemoryDates';
 
 export type StoryApiRole = 'system' | 'user' | 'assistant';
 export function hasStoryTheaterParticipant(entry: StoryTheaterEntry, characters: CharacterProfile[]): boolean {
@@ -1052,11 +1052,14 @@ const storyClockFormat = (content: string): { clock: boolean; place: boolean } =
     return { clock, place };
 };
 
+const STORY_TRANSITION_RULE = '首条时间地点对应开篇，不提前写结尾。每逢主线明显跳时、跨日或切换独立地点，先闭合当前正文标签，在新幕正文前另起同级完整 <scene_header>（含 time 和 place），再按预设继续正文。同场连续动作、回忆、梦境和插叙不另起。未指定跳时则从上一楼最后有效主线场景续写。';
+
 const STORY_CLOCK_OUTPUT_GUARD = [
     '### 虚构剧场场景条（时间与地点）',
-    '每次正篇回复最顶部只输出一个当前场景条，不用代码块，再按原预设写正文：',
+    '正篇首幕前输出当前场景条，不用代码块，再按原预设写正文：',
     '<scene_header>\n<time>YYYY-MM-DD HH:mm</time>\n<place>当前剧情地点</place>\n</scene_header>',
-    '- 把占位符替换为剧情中实际的完整公历年月日、24 小时时分与当前场景地点。地点承接本剧情已经确立的现场，随人物移动或转场更新；写到足以区分具体现场，不使用设备定位。原预设如有局面或其他场景条字段，保留在同一个场景条；正文人称、文风、篇幅及其他输出格式均沿用原预设。',
+    '- 把占位符替换为剧情中实际的完整公历年月日、24 小时时分与当前场景地点。地点承接本剧情已经确立的现场，随人物移动或转场更新；写到足以区分具体现场，不使用设备定位。原预设如有局面或其他场景条字段，保留在各幕对应的场景条内；正文人称、文风、篇幅及其他输出格式均沿用原预设。',
+    STORY_TRANSITION_RULE,
     '- 优先执行用户本轮明确指定的日期或跳时，其次承接本剧情最近的时间标记、前提与正文。尚未确立日期的新剧情可按时代、季节和情节确定一个合理日期，此后连续推进，不每轮重设。不使用设备现实时间或角色过去记忆的日期作为当前剧情时间。',
     '- 场景条始终记录主线当前时间，回忆、梦境、插叙的时间留在正文。如果故事明确使用无法换算的虚构历法，保留其真实剧情标记，不编造公历日期；旧的未标日期事件不追补猜测日期。',
 ].join('\n');
@@ -1137,7 +1140,8 @@ export const compileStoryPreset = (input: {
     let assistantPrefill = prefill ? { role: 'assistant' as const, content: macroReplace(prefill, userName, characterNames) } : undefined;
     if (input.storyClock) {
         if (!hasPresetStoryClock) pushPromptMessage(messages, 'system', STORY_CLOCK_OUTPUT_GUARD);
-        else if (!hasPresetStoryPlace) pushPromptMessage(messages, 'system', '在原预设的同一个顶部 <scene_header> 场景条内补充 <place>当前剧情地点</place>，使用实际剧情现场，随转场更新，不使用设备定位。不要另起场景条，原预设其他字段与正文格式不变。');
+        else if (!hasPresetStoryPlace) pushPromptMessage(messages, 'system', '在原预设的每个 <scene_header> 场景条内补充 <place>当前剧情地点</place>，使用实际剧情现场，随转场更新，不使用设备定位。原预设其他字段与正文格式不变。');
+        if (hasPresetStoryClock) pushPromptMessage(messages, 'system', STORY_TRANSITION_RULE);
         // Imported presets can omit the scenario slot. Keep the last fictional
         // time anchor available without requiring the user to edit that preset.
         if (!injectedMarkers.has('scenario')) pushPromptMessage(messages, 'system', input.storyClock.timeline);
@@ -1432,7 +1436,7 @@ const formatTaggedStoryFragment = (fragment: string): string => {
 export const parseStoryDisplayBlocks = (content: string): StoryDisplayBlock[] => {
     const source = cleanStoryRuntimeScaffolding(String(content || ''));
     const blocks: StoryDisplayBlock[] = [];
-    const topLevel = /<(scene_header|story_text|backstage|mind_weather|worldline|world_line|shot_debts|mini_theater|reply_choices|affinity_panel)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+    const topLevel = storyBlockPattern();
     let cursor = 0;
     let match: RegExpExecArray | null;
     const push = (kind: StoryDisplayBlockKind, text: string, title?: string) => {

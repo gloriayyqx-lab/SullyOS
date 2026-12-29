@@ -32,12 +32,21 @@ export function cleanStoryRuntimeScaffolding(text: string): string {
         && (!carriesClock(label) || carriesClock(time)))) ? tail : clean;
 }
 
-/** Only the top-level opening scene, never a date in dialogue or a mini-theater. */
+/** Shared with display parsing so nested scene tags cannot move the clock. */
+export const storyBlockPattern = () => /<(scene_header|story_text|backstage|mind_weather|worldline|world_line|shot_debts|mini_theater|reply_choices|affinity_panel)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+
+/** Require an opening header. A floor continues from its last valid scene. */
 export function sceneStoryTime(message: Partial<Pick<Message, 'role' | 'content'>>): string {
     if (message.role !== 'assistant' || typeof message.content !== 'string') return '';
-    const scene = /^\s*<scene_header\b[^>]*>([\s\S]*?)<\/scene_header\s*>/i.exec(cleanStoryRuntimeScaffolding(message.content))?.[1];
-    const time = scene && /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(scene)?.[1]?.trim();
-    return time && storyDateKey(time) ? time : '';
+    const source = cleanStoryRuntimeScaffolding(message.content).trimStart();
+    if (!/^<scene_header\b/i.test(source)) return '';
+    let last = '';
+    for (const [, tag, body] of source.matchAll(storyBlockPattern())) {
+        if (tag.toLowerCase() !== 'scene_header') continue;
+        const time = /<time\b[^>]*>([^<]*)<\/time\s*>/i.exec(body)?.[1]?.trim();
+        if (time && storyDateKey(time)) last = time;
+    }
+    return last;
 }
 
 export function autoShareRecipient(entry: Pick<StoryTheaterEntry, 'writesToCharacterMemory' | 'branch' | 'archiveStrategy' | 'characterIds' | 'autoShareStoryMemory'>): string | undefined {
