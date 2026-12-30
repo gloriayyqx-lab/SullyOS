@@ -1,3 +1,4 @@
+import { clearSpaceBoxVectors, removeBoxVectors } from './storyBoxCache';
 import { saveCompanionCustomAction, type CompanionCustomAction } from './companionWardrobe';
 import { syncContractNote, appointmentIndex, readContractRecords, writeCalendarRecord } from './contractCalendarStore';
 import { stripContractSlots } from './contractAppointments';
@@ -919,6 +920,7 @@ export const DB = {
       seededSafetySpaces.delete(spaceId);
       await clearEmojiOriginals(spaceId);
       await deleteSpaceSafetySnapshots(spaceId);
+      clearSpaceBoxVectors(spaceId);
       return new Promise((resolve, reject) => {
           const name = spaceDatabaseName('AetherOS_Data', spaceId);
           const req = indexedDB.deleteDatabase(name);
@@ -3697,11 +3699,12 @@ export const DB = {
       const db = await openDB();
       const transaction = db.transaction(STORE_STORY_THEATERS, 'readwrite');
       transaction.objectStore(STORE_STORY_THEATERS).delete(id);
-      return new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
           transaction.oncomplete = () => resolve();
           transaction.onerror = () => reject(transaction.error);
           transaction.onabort = () => reject(transaction.error || new Error('deleteStoryTheater aborted'));
       });
+      await removeBoxVectors(id);
   },
 
   getStoryTheaterPresets: async (): Promise<StoryTheaterPreset[]> => {

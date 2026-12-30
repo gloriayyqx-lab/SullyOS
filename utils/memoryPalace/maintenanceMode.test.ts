@@ -1,3 +1,5 @@
+import { processNewMessages } from './pipeline';
+import { runCognitiveDigestion } from './digestion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMaintenanceSettings, waitForPalaceRequest } from './maintenanceMode';
 describe('manual maintenance request pacing', () => {
@@ -26,8 +28,6 @@ describe('manual maintenance request pacing', () => {
 
 it('manual mode prevents automatic extraction and digestion before any DB or API work', async () => {
     localStorage.setItem('os_memory_palace_config', JSON.stringify({ manualMaintenance: true }));
-    const { processNewMessages } = await import('./pipeline');
-    const { runCognitiveDigestion } = await import('./digestion');
     expect(await processNewMessages([], 'guard-test', '角色', {} as any, {} as any)).toMatchObject({ skipReason: 'manual', stored: 0 });
     expect(await runCognitiveDigestion('guard-test', '角色', '', {} as any)).toBeNull();
     localStorage.clear();

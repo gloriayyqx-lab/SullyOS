@@ -38,6 +38,27 @@ it('校对拆成的事件独立勾选与导出；共用原文按批拆开',async
  expect(host.querySelectorAll('[aria-label="拆开本批事件盒"]')).toHaveLength(1);
  expect(host.querySelector('[aria-label="重新总结事件盒 3"]')).toBeNull();
 });
+it('默认最新页，跨页保留编号、日期与导出选择',async()=>{
+ entry.archives=Array.from({length:11},(_,i)=>({...entry.archives[0],id:String(i),summary:'摘要编号'+(i+1)+'。'}));
+ mount();
+ const check=(n:number)=>host.querySelector<HTMLInputElement>('[aria-label="选择事件盒 '+n+'"]');
+ expect(check(1)).toBeNull();
+ act(()=>check(11)!.click());
+ fill('事件盒 11 记忆日期','2026-09-01');
+ act(()=>button('上一页').click());
+ expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(10);
+ expect(host.querySelector('[aria-label="拆开事件盒 10"]')).toBeNull();
+ act(()=>check(1)!.click());
+ fill('事件盒 1 记忆日期','2026-09-02');
+ act(()=>button('下一页').click());
+ expect(check(11)?.checked).toBe(true);
+ expect(button('一键转为记忆').disabled).toBe(false);
+ await act(async()=>button('导出选中').click());
+ const content=vi.mocked(shareOrDownloadFile).mock.calls[0][0].content;
+ expect(content).toContain('摘要编号1。');
+ expect(content).toContain('摘要编号11。');
+ expect(content).not.toContain('摘要编号2。');
+});
 it('requires selecting a box and supplying a date before conversion; exports only checked summaries',async()=>{
  mount();expect(button('一键转为记忆').disabled).toBe(true);expect(host.textContent).toContain('雨夜等待的完整摘要');
  act(()=>host.querySelector<HTMLInputElement>('[aria-label="选择事件盒 1"]')!.click());
@@ -72,7 +93,10 @@ it('regenerates one box without selection or a memory date, disables actions whi
  await act(async()=>regenerateButton.click());
  expect(regenerateStoryArchiveSummary).not.toHaveBeenCalled();
  await act(async()=>confirmButton('重新总结').click());
- expect(regenerateStoryArchiveSummary).toHaveBeenCalledWith('story','one',expect.objectContaining({model:'test'}));
+ expect(regenerateStoryArchiveSummary).toHaveBeenCalledWith('story','one',expect.any(Function));
+ const resolveApi=vi.mocked(regenerateStoryArchiveSummary).mock.calls[0][2];
+ if(typeof resolveApi!=='function') throw new Error('Expected archive API resolver');
+ expect(await resolveApi(entry)).toMatchObject({model:'test'});
  expect(regenerateButton.disabled).toBe(true);expect(button('导出选中').disabled).toBe(true);expect(host.querySelector<HTMLButtonElement>('[aria-label="返回剧情"]')!.disabled).toBe(true);
  expect(convertStoryArchiveToMemory).not.toHaveBeenCalled();
  await act(async()=>release({...entry,archives:entry.archives.map(b=>b.id==='one'?{...b,summary:'已重新整理的剧情正文'}:b)}));

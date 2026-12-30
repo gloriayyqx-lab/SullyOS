@@ -209,7 +209,7 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
                         <label><span className='block mb-2 text-[10px] text-slate-500'>累计多少层后归档</span><input type='number' min={2} max={200} value={draft.archiveAfter} onChange={event => update('archiveAfter', Number(event.target.value))} className='w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm' /></label>
                         <label><span className='block mb-2 text-[10px] text-slate-500'>至少保留最近几层</span><input type='number' min={1} max={Math.max(1, Number(draft.archiveAfter) - 1)} value={draft.archiveKeepRecent ?? 5} onChange={event => update('archiveKeepRecent', Number(event.target.value))} className='w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm' /></label>
                     </div>
-                    <p className='text-[10px] leading-5 text-slate-500'>{draft.archiveStrategy === 'vector' ? '达到归档条数后自动提取记忆。续写时按本轮内容在当前分支查找前情。' : '达到归档条数后自动总结为事件盒。续写时会带上本分支已有的摘要。'}默认保留最近 5 层。</p>
+                    <p className='text-[10px] leading-5 text-slate-500'>{draft.archiveStrategy === 'vector' ? '达到归档条数后自动提取记忆。续写时按本轮内容在当前分支查找前情。' : '达到归档条数后自动总结为事件盒。'}默认保留最近 5 层。</p>
                     </>}
                 </div>}
             </section>
@@ -243,6 +243,7 @@ const StoryTheaterEditor: React.FC<Props> = ({ initial, characters, user, masks,
             </section>
             <section className='pt-6 border-t border-slate-200'>
                 <div className='text-[9px] tracking-[.22em] uppercase font-bold text-violet-500'>06 / Budget</div>
+                {!draft.writesToCharacterMemory && draft.archiveStrategy === 'summary' && <p className='text-[10px] leading-5 text-slate-500'>下方归档按全量估算。续写时事件盒超过约 8,000 Token 会优先保留近期剧情并检索往事。已配置向量服务时，新增或修改的摘要会在后台向量化，检索时发送查询并补齐缺失向量。失败时使用本地关键词。展开剧场顶部可查看本轮结果。</p>}
                 <div className='mt-2 flex items-end justify-between gap-4'><div><h2 className='text-lg font-semibold'>静态配置预算</h2><p className='mt-1 text-[10px] leading-5 text-slate-500'>这里只比较角色、世界书、预设与归档；剧场内会按续写实际使用的完整上下文统计历史、召回和本轮输入。</p></div><strong className='text-2xl font-serif'>{Object.values(tokenPreview).reduce((sum, value) => sum + value, 0).toLocaleString()}</strong></div>
                 <div className='mt-4 grid grid-cols-4 gap-2'>{Object.entries({ '角色': tokenPreview.actor, '世界书': tokenPreview.book, '预设': tokenPreview.preset, '归档': tokenPreview.archive }).map(([label, value]) => <div key={label} className='py-3 rounded-xl bg-white border border-slate-200 text-center'><div className='text-[9px] text-slate-400'>{label}</div><div className='mt-1 text-xs font-bold'>{value.toLocaleString()}</div></div>)}</div>
             </section>

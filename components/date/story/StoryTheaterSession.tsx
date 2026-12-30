@@ -1,3 +1,4 @@
+import { createTurnEmbeddings } from '../../../utils/memoryPalace/turnEmbeddings';
 import { storyRecallOptions } from '../../../utils/memoryPalace/storyRecall';
 import { storyAnchorPrompt } from '../../../utils/storyExtras';
 import {meetingAppearance} from '../../../utils/meetingAppearance';
@@ -22,6 +23,7 @@ import { confirmStoryArchiveReview, prepareStoryArchiveReview } from '../../../u
 import { formatStoryWeekday, autoShareRecipient, shouldInjectStorySceneHeader } from '../../../utils/storyMemoryDates';
 import { currentStoryAnchor, storyTimelinePrompt, storyArchiveFloorTimes, storyArchiveTimeContext } from '../../../utils/storyChronology';
 import { storySummaryBoxes } from '../../../utils/storySummaryBoxes';
+import { recallBoxes, boxPrompt, boxLine, type BoxReport, type BoxCache } from '../../../utils/storyBoxRecall';
 import { MeetingGeneration } from '../../../utils/meetingGeneration';
 import { throwIfAborted } from '../../../utils/abortSignal';
 import { Archive, ArrowBendDownRight, ArrowClockwise, ArrowLeft, Broadcast, CaretDown, CaretLeft, CaretRight, ChatCircleDots, Clock, Database, DownloadSimple, Eye, EyeSlash, FilmSlate, GearSix, HeartStraight, Key, MapPin, PaperPlaneTilt, PencilSimple, SlidersHorizontal, SpinnerGap, Trash, X } from '@phosphor-icons/react';
@@ -329,6 +331,9 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
     React.useLayoutEffect(() => () => { generationRef.current?.stop('退出'); }, [entry.id]);
     const [memoryStatus, setMemoryStatus] = useState('');
     const [contextTokens, setContextTokens] = useState(0);
+    const boxCache = useMemo<BoxCache>(() => new Map(), [entry.id]);
+    const [boxReport, setBoxReport] = useState<BoxReport>();
+    useEffect(() => setBoxReport(undefined), [entry.id]);
     const [contextTokensExact, setContextTokensExact] = useState(false);
     const [showAffinityInput, setShowAffinityInput] = useState(false);
     const [affinityDrafts, setAffinityDrafts] = useState<Record<string, AffinityDraft>>({});
@@ -685,7 +690,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         return centralId;
     }, [entry, memoryActors, threadId]);
 
-    const buildActorContexts = useCallback(async (query: string, anchor: string): Promise<string> => {
+    const buildActorContexts = useCallback(async (query: string, anchor: string, embedQueries: ReturnType<typeof createTurnEmbeddings>): Promise<string> => {
         const allBookIds = new Set(actors.flatMap(actor => (actor.mountedWorldbooks || []).map(book => book.id)));
         const blocks: string[] = [];
         for (const actor of actors) {
@@ -698,7 +703,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             let recalled = '';
             const embedding = memoryPalaceConfig.embedding;
             if (actor.memoryPalaceEnabled && embedding?.baseUrl && embedding?.apiKey) {
-                const rawRecall = await retrieveMemories(recent, actor.id, embedding, actor.activeBuffs?.[0]?.name, actor.personalityStyle || 'emotional', actor.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, actor.name, undefined, { omitDates: !entry.writesToCharacterMemory || actor.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, actor, anchor, query) });
+                const rawRecall = await retrieveMemories(recent, actor.id, embedding, actor.activeBuffs?.[0]?.name, actor.personalityStyle || 'emotional', actor.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, actor.name, undefined, { embedQueries, omitDates: !entry.writesToCharacterMemory || actor.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, actor, anchor, query) });
                 recalled = buildStoryActorMemoryEnvelope(actor.name, rawRecall, userProfile.name, mask.name);
             }
             const theaterActor = { ...actor, memoryPalaceInjection: recalled };
@@ -712,7 +717,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         return blocks.join('\n\n---\n\n');
     }, [actors, entry.id, entry.carryCharacterMemory, entry.storyMemoryDates, entry.writesToCharacterMemory, entry.characterContextLimits, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
 
-    const buildMaskMemoryContext = useCallback(async (query: string, anchor: string): Promise<string> => {
+    const buildMaskMemoryContext = useCallback(async (query: string, anchor: string, embedQueries: ReturnType<typeof createTurnEmbeddings>): Promise<string> => {
         if (!entry.carryCharacterMemory || !mask.characterId) return '';
         const maskCharacter = characters.find(char => char.id === mask.characterId);
         if (!maskCharacter) return '';
@@ -721,7 +726,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         let recalled = '';
         const embedding = memoryPalaceConfig.embedding;
         if (maskCharacter.memoryPalaceEnabled && embedding?.baseUrl && embedding?.apiKey) {
-            const rawRecall = await retrieveMemories(recent, maskCharacter.id, embedding, maskCharacter.activeBuffs?.[0]?.name, maskCharacter.personalityStyle || 'emotional', maskCharacter.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, maskCharacter.name, undefined, { omitDates: !entry.writesToCharacterMemory || maskCharacter.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, maskCharacter, anchor, query) });
+            const rawRecall = await retrieveMemories(recent, maskCharacter.id, embedding, maskCharacter.activeBuffs?.[0]?.name, maskCharacter.personalityStyle || 'emotional', maskCharacter.ruminationTendency ?? 0.3, query, userProfile.name, remoteVectorConfig, maskCharacter.name, undefined, { embedQueries, omitDates: !entry.writesToCharacterMemory || maskCharacter.timeAwarenessEnabled === false, storyRecall: storyRecallOptions(entry, maskCharacter, anchor, query) });
             recalled = buildStoryActorMemoryEnvelope(maskCharacter.name, rawRecall, userProfile.name, mask.name);
         }
         const skipWorldbookIds = new Set([
@@ -736,11 +741,11 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
         return `${core}\n${formatActorRecentMessages(maskCharacter, recent, userProfile.name, mask.name)}`.trim();
     }, [actors, characters, entry.id, entry.carryCharacterMemory, entry.storyMemoryDates, entry.writesToCharacterMemory, entry.characterContextLimits, mask.characterId, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, userProfile]);
 
-    const independentRecall = useCallback(async (query: string, recent: Message[], activeEntry: StoryTheaterEntry = entry): Promise<string> => {
+    const independentRecall = useCallback(async (query: string, recent: Message[], activeEntry: StoryTheaterEntry, embedQueries: ReturnType<typeof createTurnEmbeddings>): Promise<string> => {
         if (activeEntry.writesToCharacterMemory || !activeEntry.archives.some(archive => archive.strategy === 'vector')) return '';
         const embedding = memoryPalaceConfig.embedding;
         if (!embedding?.baseUrl || !embedding?.apiKey) return '（本剧情存在向量归档，但当前没有可用的向量记忆配置。）';
-        return retrieveMemories(recent, threadId, embedding, undefined, 'emotional', 0.3, query, mask.name, remoteVectorConfig, activeEntry.title, undefined, { omitDates: true });
+        return retrieveMemories(recent, threadId, embedding, undefined, 'emotional', 0.3, query, mask.name, remoteVectorConfig, activeEntry.title, undefined, { embedQueries, omitDates: true });
     }, [entry, mask.name, memoryPalaceConfig.embedding, remoteVectorConfig, threadId]);
 
     const applyActorMemoryPipeline = useCallback(async () => {
@@ -930,17 +935,27 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
 
             throwIfAborted(generation.signal);
             const recallAnchor = currentStoryAnchor(promptEntry, history);
-            const [actorContext, maskMemoryContext, vectorRecall] = await generation.wait(Promise.all([
-                buildActorContexts(modelText, recallAnchor),
-                buildMaskMemoryContext(modelText, recallAnchor),
-                independentRecall(modelText, visibleHistory.slice(-8), promptEntry),
+            const boxes = storySummaryBoxes(promptEntry.archives);
+            const smart = !promptEntry.writesToCharacterMemory && promptEntry.archiveStrategy === 'summary';
+            const scenarioEnabled = effectivePreset.document.prompts.some(p => p.enabled && !p.section && p.marker === 'scenario');
+            const embedQueries = createTurnEmbeddings();
+            const [actorContext, maskMemoryContext, vectorRecall, selected] = await generation.wait(Promise.all([
+                buildActorContexts(modelText, recallAnchor, embedQueries),
+                buildMaskMemoryContext(modelText, recallAnchor, embedQueries),
+                independentRecall(modelText, visibleHistory.slice(-8), promptEntry, embedQueries),
+                smart && scenarioEnabled && boxes.length
+                    ? recallBoxes(boxes, isContinueTurn ? '' : text, visibleHistory.at(-1)?.content || '',
+                        boxCache, memoryPalaceConfig.embedding, generation.signal, promptEntry.id, embedQueries)
+                    : undefined,
             ]));
-            const summaries = storySummaryBoxes(promptEntry.archives).map((box, index) => `事件盒 ${index + 1}：${box.summary}`).join('\n\n');
+            throwIfAborted(generation.signal);
+            const summaries = selected ? boxPrompt(selected.items) : smart ? '' : boxPrompt(
+                boxes.map((box,i) => ({ number:i+1, text:box.summary || '', reason:'' })));
             const timeline = storyTimelinePrompt(promptEntry, current);
             const scenario = [
                 `### 当前剧情\n标题：${entry.title}\n前提：${entry.premise || '沿用已经发生的正文自然继续。'}`,
                 timeline,
-                summaries ? `### 常驻事件盒\n${summaries}` : '',
+                summaries,
                 vectorRecall ? buildStoryArchiveMemoryEnvelope(vectorRecall) : '',
             ].filter(Boolean).join('\n\n');
             const miniTheaterReminder = buildStoryMiniTheaterReminder(effectivePreset.document, promptIdentityName, actors.map(actor => actor.name));
@@ -994,6 +1009,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             let promptTokenCount = estimateStoryTokens(payload.map(message => `${message.role}\n${message.content}`).join('\n'));
             let promptTokenCountExact = false;
             setContextTokens(promptTokenCount);
+            setBoxReport(selected);
             setContextTokensExact(false);
             const generated = await callCompletion(
                 generation,
@@ -1064,7 +1080,7 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
             setSending(false);
             setRerollingId(null);
         }
-    }, [canStart, actors, addToast, affinityDrafts, affinityEnabled, applyActorMemoryPipeline, archiveIfNeeded, buildActorContexts, buildMaskMemoryContext, callCompletion, effectivePreset, entry, independentRecall, input, loadMessages, mask, promptIdentityName, saveCentralAndMirrors, selectedBooks, threadId]);
+    }, [canStart, actors, addToast, affinityDrafts, affinityEnabled, applyActorMemoryPipeline, archiveIfNeeded, buildActorContexts, buildMaskMemoryContext, callCompletion, effectivePreset, entry, independentRecall, input, loadMessages, mask, promptIdentityName, saveCentralAndMirrors, selectedBooks, threadId, boxCache, memoryPalaceConfig.embedding]);
 
     const archivedCount = messages.filter(message => mirrorArchived(message, entry)).length;
     const floorCountLabel = historyState === 'failed' ? '楼层读取失败' : historyState === 'loading' ? '正在读取楼层'
@@ -1125,6 +1141,16 @@ const StoryTheaterSession: React.FC<Props> = ({ entry, preset, masks, onBack, on
                     <CaretDown size={13} className='shrink-0 text-slate-400 transition-transform group-open:rotate-180' />
                 </summary>
                 <div className='mx-5 mb-3 pt-3 border-t border-slate-200 grid grid-cols-2 gap-x-6 gap-y-3 text-[10px]'>
+                    {boxReport && <details className='col-span-2'>
+                        <summary className='cursor-pointer py-2 text-violet-700'>本轮事件盒 · {boxReport.items.length} 个 · 约 {boxReport.count.toLocaleString()} Token</summary>
+                        <div className='max-h-[28vh] overflow-y-auto space-y-2 leading-5'>
+                            <p>{boxReport.mode} · 全量约 {boxReport.total.toLocaleString()} Token</p>
+                            {boxReport.items.map(item => <details key={item.number}>
+                                <summary className='cursor-pointer'>事件盒 {item.number} · {item.reason} · 约 {estimateStoryTokens(boxLine(item))} Token</summary>
+                                <p className='whitespace-pre-wrap break-words'>{item.text}</p>
+                            </details>)}
+                        </div>
+                    </details>}
                     <div><span className='block text-[8px] font-bold text-slate-400'>你</span><span className='block mt-1 truncate text-slate-600'>{mask.selection.type === 'user' ? '本人' : mask.name}</span></div>
                     <div><span className='block text-[8px] font-bold text-slate-400'>记忆方式</span><span className='block mt-1 truncate text-slate-600'>{entry.writesToCharacterMemory ? '写入角色记忆' : entry.archiveStrategy === 'summary' ? '独立事件盒' : '独立向量分区'}</span></div>
                     <div><span className='block text-[8px] font-bold text-slate-400'>结尾模块</span><span className='block mt-1 truncate text-slate-600'>{activeMiniTheater?.name || '未启用小剧场'}</span></div>

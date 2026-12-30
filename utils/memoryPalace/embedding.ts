@@ -45,7 +45,7 @@ export async function getEmbedding(text: string, config: EmbeddingConfig): Promi
  * 批量文本向量化（一次最多 10 条，超出自动分批）
  * 返回 Float32Array[] — 比 number[][] 节省约 50% 内存
  */
-export async function getEmbeddings(texts: string[], config: EmbeddingConfig): Promise<Float32Array[]> {
+export async function getEmbeddings(texts: string[], config: EmbeddingConfig, signal?: AbortSignal): Promise<Float32Array[]> {
     if (texts.length === 0) return [];
 
     // DashScope（Qwen 官端）的 text-embedding-v3/v4、Qwen3-Embedding 单次 batch
@@ -104,8 +104,9 @@ export async function getEmbeddings(texts: string[], config: EmbeddingConfig): P
     for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
         const window = chunks.slice(i, i + MAX_CONCURRENCY);
         const windowResults = await Promise.all(
-            window.map(chunk => callEmbeddingAPI(chunk, config)),
+            window.map(chunk => callEmbeddingAPI(chunk, config, 0, signal)),
         ).catch(error => {
+            if (signal?.aborted) throw error;
             let host = '';
             try { host = new URL(config.baseUrl).hostname; } catch { /* nonstandard endpoint */ }
             const isSilicon = /^(?:ai|api)\.siliconflow\.(?:cn|com)$/.test(host);
@@ -203,13 +204,16 @@ export async function embedQueriesOnce(
  * 实际调用 Embedding API
  */
 async function callEmbeddingAPI(
-    input: string[], config: EmbeddingConfig, retryCount: number = 0
+    input: string[], config: EmbeddingConfig, retryCount: number = 0, signal?: AbortSignal
 ): Promise<number[][]> {
     const { url, body, headers } = embeddingRequest(input, config);
 
-    await waitForPalaceRequest();
+    await waitForPalaceRequest(signal);
+    if (signal?.aborted) throw new DOMException("已取消","AbortError");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 180_000);
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort',cancel,{once:true});
+    const timeout = setTimeout(cancel, 180_000);
     try {
         const response = await fetch(url, {
             method: 'POST',
@@ -275,6 +279,7 @@ async function callEmbeddingAPI(
         return vectors;
 
     } catch (err: any) {
+        if (signal?.aborted) throw new DOMException('已取消','AbortError');
         if (controller.signal.aborted) throw new Error('Embedding 请求超时，请检查连接后重试');
         const status: number | undefined = err?.status;
         // 参数类 4xx 重试同样的请求不会变好；网络错误 / 5xx / 429 才值得重试一次
@@ -282,7 +287,7 @@ async function callEmbeddingAPI(
         if (retryable && retryCount < 1 && !(status === 429 && readMaintenanceSettings().enabled)) {
             console.warn(`⚡ [Embedding] Retry after error: ${err.message}`);
             await new Promise(r => setTimeout(r, 1000));
-            return callEmbeddingAPI(input, config, retryCount + 1);
+            return callEmbeddingAPI(input, config, retryCount + 1, signal);
         }
         // 批量被 400 拒 → 自动降级为逐条向量化：一来绕开「批内 token 总量
         // 超限」类校验（每条单独发就合法），二来能精确定位坏输入是哪条。
@@ -292,7 +297,7 @@ async function callEmbeddingAPI(
             for (let i = 0; i < input.length; i++) {
                 try {
                     // retryCount=1：单条失败不再重试/再降级，直接进 catch 定位
-                    const single = await callEmbeddingAPI([input[i]], config, 1);
+                    const single = await callEmbeddingAPI([input[i]], config, 1, signal);
                     results.push(single[0]);
                 } catch (itemErr: any) {
                     const preview = input[i].slice(0, 80).replace(/\n/g, ' ');
@@ -309,6 +314,7 @@ async function callEmbeddingAPI(
         throw err;
     } finally {
         clearTimeout(timeout);
+        signal?.removeEventListener("abort",cancel);
     }
 }
 

@@ -1,3 +1,6 @@
+import { warmStoryBoxes } from '../../../utils/storyBoxRecall';
+import { deleteBoxVectors } from '../../../utils/storyBoxCache';
+import { readMaintenanceSettings } from '../../../utils/memoryPalace/maintenanceMode';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readShareFile } from '../../../utils/pngShare';
 import { storyArchiveRecipientIds, storySummaryBoxes } from '../../../utils/storySummaryBoxes';
@@ -9,6 +12,7 @@ import { DB } from '../../../utils/db';
 import {
     BUILTIN_NIGHT_SCREENING_PRESET,
     createBlankStoryPreset,
+    resolveStoryPresetDocument,
     createStoryTheaterDraft,
     downloadStoryPreset,
     normalizeStoryTheater,
@@ -58,6 +62,34 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
     const [deletingStory, setDeletingStory] = useState(false);
     const importInput = useRef<HTMLInputElement>(null);
     const presets = useMemo(() => withBuiltInStoryPresets(customPresets), [customPresets]);
+
+    // Watch committed changes across the session, review, and archive screens.
+    // Opening an existing story alone must never start a paid bulk rebuild.
+    const previousStory = useRef<StoryTheaterEntry | null>(null);
+    const warming = useRef<AbortController | null>(null);
+    useEffect(() => {
+        const controller = new AbortController();
+        warming.current = controller;
+        return () => controller.abort();
+    }, [activeEntry?.id, memoryPalaceConfig.embedding?.model, memoryPalaceConfig.embedding?.baseUrl,
+        memoryPalaceConfig.embedding?.dimensions, memoryPalaceConfig.embedding?.apiKey]);
+    useEffect(() => {
+        const before = previousStory.current;
+        previousStory.current = activeEntry;
+        if (!before || !activeEntry || before.id !== activeEntry.id || before.archives === activeEntry.archives) return;
+        const old = new Map(storySummaryBoxes(before.archives).map(b => [b.id,b.summary]));
+        const boxes = storySummaryBoxes(activeEntry.archives);
+        const changed = boxes.filter(b => old.get(b.id) !== b.summary);
+        for (const box of boxes) old.delete(box.id);
+        if (old.size) void deleteBoxVectors(activeEntry.id,[...old.keys()]).catch(()=>undefined);
+        const config = memoryPalaceConfig.embedding;
+        if (!changed.length || activeEntry.writesToCharacterMemory || activeEntry.archiveStrategy !== 'summary'
+            || !config?.baseUrl || !config.apiKey || !config.model || readMaintenanceSettings().enabled) return;
+        const preset = presets.find(p=>p.id===activeEntry.presetId) || BUILTIN_NIGHT_SCREENING_PRESET;
+        if (!resolveStoryPresetDocument(preset,activeEntry.presetOverride).prompts.some(p=>p.enabled && !p.section && p.marker==='scenario')) return;
+        const signal = warming.current?.signal;
+        if (signal) void warmStoryBoxes(activeEntry.id,changed,config,signal).catch(()=>undefined);
+    }, [activeEntry, presets, memoryPalaceConfig.embedding]);
 
     const reload = useCallback(async () => {
         const [storedEntries, storedPresets, storedMasks] = await Promise.all([DB.getStoryTheaters(), DB.getStoryTheaterPresets(), DB.getStoryTheaterMasks()]);

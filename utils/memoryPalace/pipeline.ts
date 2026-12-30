@@ -410,6 +410,7 @@ function splitLastTurnQueries(messages: Message[]): {
  * @param queryOverride App 自定义上下文（场景、题目等），会与最近一轮对话拼接后一起检索
  */
 export interface RecallRetrievalOptions {
+    embedQueries?: typeof getEmbeddings;
     storyRecall?: import('./storyRecall').StoryRecall;
     onRecallReceipt?: (ids: string[]) => void;
     explicitEntityAnalysis?: ExplicitEntityAnalysis;
@@ -685,7 +686,7 @@ export async function retrieveMemories(
             ];
             const useRemoteVector = await canSearchRemote(remoteVectorConfig, charId);
             const [queryVectors, allNodes, allVectors, allEventBoxes] = await Promise.all([
-                tRetrieve(`getEmbeddings(${queriesToEmbed.length})`, 'NET', getEmbeddings(queriesToEmbed, embeddingConfig)),
+                tRetrieve(`getEmbeddings(${queriesToEmbed.length})`, 'NET', (recallOptions?.embedQueries ?? getEmbeddings)(queriesToEmbed, embeddingConfig)),
                 tRetrieve('MemoryNodeDB.getByCharId', 'IDB', MemoryNodeDB.getByCharId(charId)),
                 useRemoteVector
                     ? Promise.resolve(undefined)
@@ -853,12 +854,17 @@ export async function retrieveMemories(
             // 冷启动兜底：仅用 fallback 单 query
             const useRemoteVector = await canSearchRemote(remoteVectorConfig, charId);
             // 先 fire fallback 主搜 + rerank pipeline，两个独立管线并行
-            const fallbackSearchPromise = hybridSearch(fallbackQuery, charId, embeddingConfig, FINAL_TOP_K, remoteVectorConfig);
+            const searchSingle = async (text: string, limit: number) => {
+                const embed = recallOptions?.embedQueries;
+                const prefetch = embed ? { queryVector: (await embed([text], embeddingConfig))[0] } : undefined;
+                return hybridSearch(text, charId, embeddingConfig, limit, remoteVectorConfig, prefetch);
+            };
+            const fallbackSearchPromise = searchSingle(fallbackQuery, FINAL_TOP_K);
             if (doRerank) {
                 rerankApiPromise = (async (): Promise<RerankApiResult | null> => {
                     const rrT0 = performance.now();
                     try {
-                        const pool = await hybridSearch(joinedUserQuery, charId, embeddingConfig, RERANK_POOL_SIZE, remoteVectorConfig, undefined);
+                        const pool = await searchSingle(joinedUserQuery, RERANK_POOL_SIZE);
                         if (pool.length === 0) {
                             console.log(`🎯 [Rerank] 独立检索候选池为空，跳过 rerank`);
                             retrieveTimings.push({ label: 'rerankDocuments(skip)', kind: 'NET', ms: Math.round(performance.now() - rrT0) });

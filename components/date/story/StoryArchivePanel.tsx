@@ -24,6 +24,20 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
  const [unpackingId,setUnpackingId]=useState<string|null>(null);
  const running=useRef(false);
  const boxes=useMemo(()=>storySummaryBoxes(entry.archives),[entry.archives]);
+ const pageSize=10;
+ const pages=Math.max(1,Math.ceil(boxes.length/pageSize));
+ const [requestedPage,setRequestedPage]=useState<number|null>(null);
+ const page=Math.min(requestedPage??pages,pages);
+ const start=(page-1)*pageSize;
+ const listRef=useRef<HTMLDivElement>(null);
+ const previousPage=useRef(page);
+ React.useLayoutEffect(()=>{
+  if(previousPage.current!==page) listRef.current?.scrollIntoView?.({block:'start'});
+  previousPage.current=page;
+ },[page]);
+ const changePage=(next:number)=>{
+  setRequestedPage(next===pages?null:next);
+ };
  const latestUnpackable=useMemo(()=>getLatestUnpackableStoryArchive(entry),[entry]);
  const char=actors.find(c=>c.id===charId);
  const available=boxes.filter(box=>!box.memoryConversions?.[charId]);
@@ -131,7 +145,8 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
     {!!pendingAuto.length&&<button disabled={busy} onClick={()=>void retryAutomatic()} className='w-full py-3 rounded-xl border border-violet-300 text-violet-700 text-xs disabled:opacity-40'>重试自动写入（{pendingAuto.length} 个）</button>}
     <p className='text-[11px] leading-5 text-slate-500'>转化不会改变剧情模式、原文时间或聊天的记忆整理进度。每个事件盒对同一角色只转化一次；之前转化的记忆不会随删除剧情一起删除。</p>
     <div className='flex items-center justify-between gap-2'><span className='text-xs text-slate-500'>共 {boxes.length} 个 · 选中 {selected.length} 个</span><button disabled={busy} onClick={()=>setSelected(selected.length?[]:boxes.map(b=>b.id))} className='text-xs text-violet-700 disabled:opacity-30'>{selected.length?'取消全选':'全选'}</button><button disabled={busy||!available.length} onClick={()=>setSelected(available.map(b=>b.id))} className='text-xs text-violet-700 disabled:opacity-30'>选择未转化</button></div>
-    <div className='divide-y divide-slate-200'>{boxes.map((box,index)=>{
+    <div ref={listRef} className='divide-y divide-slate-200'>{boxes.slice(start,start+pageSize).map((box,offset)=>{
+     const index=start+offset;
      const receipt=box.memoryConversions?.[charId],checked=selected.includes(box.id);
      const isLastSummary=index===boxes.length-1;
      const canUnpack=isLastSummary&&latestUnpackable?.archive.id===box.batchId;
@@ -155,6 +170,13 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
    {error&&<p role='alert' className='text-xs leading-6 text-rose-600'>{error}</p>}
    {status&&<p role='status' className='flex gap-2 text-xs leading-6 text-violet-700'>{busy&&<SpinnerGap size={16} className='shrink-0 animate-spin mt-1'/>}{status}</p>}
   </div></main>
+  {pages>1&&<nav aria-label='事件盒分页' className='shrink-0 flex items-center justify-between px-5 border-t border-slate-200 text-xs text-violet-700'>
+   <button disabled={busy||page===1} onClick={()=>changePage(page-1)} className='min-h-11 disabled:opacity-30'>上一页</button>
+   <select aria-label='跳转事件盒页码' value={page} disabled={busy} onChange={e=>changePage(Number(e.target.value))} className='min-h-11 bg-transparent text-center'>
+    {Array.from({length:pages},(_,i)=><option key={i} value={i+1}>第 {i+1}/{pages} 页 · {i*pageSize+1}–{Math.min((i+1)*pageSize,boxes.length)}</option>)}
+   </select>
+   <button disabled={busy||page===pages} onClick={()=>changePage(page+1)} className='min-h-11 disabled:opacity-30'>下一页</button>
+  </nav>}
   {!!boxes.length&&<footer className='shrink-0 px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] border-t border-slate-200 flex gap-3'>
    <button disabled={busy||!selected.length} onClick={()=>void exportSelected()} className='min-h-[44px] px-4 rounded-xl border border-slate-300 flex items-center gap-2 text-xs disabled:opacity-30'><DownloadSimple size={17}/>导出选中</button>
    <button disabled={busy||!char||!chosen.length||chosen.some(box=>!dateValid(dateFor(box)))} onClick={()=>void convert()} className='min-h-[44px] flex-1 px-4 rounded-xl bg-violet-700 text-white text-xs font-semibold disabled:opacity-30'>{busy?(regeneratingId?'正在重新总结…':unpackingId?'正在拆开…':'正在转化…'):`一键转为记忆${chosen.length?`（${chosen.length} 个）`:''}`}</button>

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Load the same pipeline used by calibrateWaterline before timing the UI.
+import './pipeline';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
