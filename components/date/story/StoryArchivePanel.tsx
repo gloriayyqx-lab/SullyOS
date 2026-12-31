@@ -1,3 +1,4 @@
+import { getStoryMemoryFailure } from '../../../utils/memoryPalace/storyMemoryArray';
 import React,{useMemo,useRef,useState} from 'react';
 import {Archive,ArrowClockwise,ArrowLeft,DownloadSimple,SpinnerGap} from '@phosphor-icons/react';
 import type {StoryTheaterEntry,StoryTheaterMask} from '../../../types';
@@ -13,15 +14,16 @@ import {buildUnpackStoryArchiveConfirmMessage,getLatestUnpackableStoryArchive,re
 import {trackEvent} from '../../../utils/analytics';
 import {useConfirmDialog} from '../../../hooks/useConfirmDialog';
 
-export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:StoryTheaterEntry;masks:StoryTheaterMask[];onBack:()=>void;onUpdated:(entry:StoryTheaterEntry)=>void}){
+export default function StoryArchivePanel({entry,masks,onBack,onUpdated,initialFailure,clearFailure}:{initialFailure?:unknown;clearFailure?:()=>void;entry:StoryTheaterEntry;masks:StoryTheaterMask[];onBack:()=>void;onUpdated:(entry:StoryTheaterEntry)=>void}){
  const {characters,userProfile,apiConfig,memoryPalaceConfig,remoteVectorConfig,addToast}=useOS();
  const {requestConfirm,confirmDialog}=useConfirmDialog({portal:true});
  const actors=characters.filter(char=>entry.characterIds.includes(char.id));
  const [charId,setCharId]=useState(actors[0]?.id??'');
  const [selected,setSelected]=useState<string[]>([]),[dates,setDates]=useState<Record<string,string>>({});
- const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
+ const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(initialFailure instanceof Error && initialFailure.message.startsWith('事件盒回复：') ? initialFailure.message : '');
  const [regeneratingId,setRegeneratingId]=useState<string|null>(null);
  const [unpackingId,setUnpackingId]=useState<string|null>(null);
+ const [failedReply,setFailedReply]=useState(()=>getStoryMemoryFailure(initialFailure));
  const running=useRef(false);
  const boxes=useMemo(()=>storySummaryBoxes(entry.archives),[entry.archives]);
  const pageSize=10;
@@ -108,17 +110,18 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
    }
    setStatus(`已完成 ${completed} 个事件盒；可以在${char.memoryPalaceEnabled?'记忆宫殿和神经链接':'神经链接'}查看。`);
    addToast('所选事件盒已转化为角色记忆','success');
-  }catch(e:any){console.warn('[StoryTheater] 转化事件盒失败',e);setError(`${completed?`已完成 ${completed} 个，未完成的仍保留选中。`:''}${e?.message||'转化失败，请重试'}`);setStatus('');}
+  }catch(e:any){setFailedReply(getStoryMemoryFailure(e));console.warn('[StoryTheater] 转化事件盒失败',e);setError(`${completed?`已完成 ${completed} 个，未完成的仍保留选中。`:''}${e?.message||'转化失败，请重试'}`);setStatus('');}
   finally{running.current=false;setBusy(false);}
  };
  const retryAutomatic=async()=>{
   if(running.current||!pendingAuto.length)return;
-  running.current=true;setBusy(true);setError('');setStatus('正在重试自动写入…');
+  clearFailure?.();setFailedReply('');running.current=true;setBusy(true);setError('');setStatus('正在重试自动写入…');
   try{
    const identity=resolveStoryTheaterMask(entry.mask,userProfile,characters,masks);
    const result=await shareAutomaticStoryBoxes({entry,userName:userProfile.name||'用户',identityName:identity.name,llm:resolveMemoryPalaceLlm(memoryPalaceConfig.lightLLM,apiConfig),embedding:memoryPalaceConfig.embedding,remote:remoteVectorConfig,onProgress:setStatus});
    onUpdated(result.entry);
    setStatus(`已完成 ${result.completed} 个事件盒`);
+   if('error' in result)setFailedReply(getStoryMemoryFailure(result.error));
    if('error' in result)setError(result.error instanceof Error?result.error.message:'自动写入未完成，请重试');
   }catch(error){console.warn('[StoryTheater] 自动写入重试失败',error);setError('自动写入未完成，请重试');}
   finally{running.current=false;setBusy(false);}
@@ -167,6 +170,7 @@ export default function StoryArchivePanel({entry,masks,onBack,onUpdated}:{entry:
      </section>;
     })}</div>
    </>}
+   {error&&failedReply&&error.includes('事件盒回复：')&&<details className="text-xs"><summary>查看提取诊断详情（可能包含私人剧情）</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all">{failedReply}</pre></details>}
    {error&&<p role='alert' className='text-xs leading-6 text-rose-600'>{error}</p>}
    {status&&<p role='status' className='flex gap-2 text-xs leading-6 text-violet-700'>{busy&&<SpinnerGap size={16} className='shrink-0 animate-spin mt-1'/>}{status}</p>}
   </div></main>

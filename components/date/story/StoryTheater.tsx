@@ -60,6 +60,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
     const [maskLocked, setMaskLocked] = useState(false);
     const [deletingEntry, setDeletingEntry] = useState<StoryTheaterEntry | null>(null);
     const [deletingStory, setDeletingStory] = useState(false);
+    const [lastExtraction, setLastExtraction] = useState<{ id: string; error: unknown } | null>(null);
     const importInput = useRef<HTMLInputElement>(null);
     const presets = useMemo(() => withBuiltInStoryPresets(customPresets), [customPresets]);
 
@@ -110,6 +111,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
         const identity = resolveStoryTheaterMask(entry.mask, userProfile, characters, masks);
         const result = await shareAutomaticStoryBoxes({ entry, batchId, userName: userProfile.name || '用户', identityName: identity.name,
             llm: resolveMemoryPalaceLlm(memoryPalaceConfig.lightLLM, apiConfig), embedding: memoryPalaceConfig.embedding, remote: remoteVectorConfig, onProgress: progress });
+        setLastExtraction('error' in result ? { id: entry.id, error: result.error } : null);
         if ('error' in result) addToast('事件盒已保存，自动写入未完成，请在事件盒页面重试', 'error');
         else if (result.completed) addToast(`已按剧情日期写入 ${result.completed} 个事件盒`, 'success');
         if (storySummaryBoxes(result.entry.archives).some(box => box.batchId === batchId && box.autoShareRecipientId && !storyDateKey(box.storyDate))) {
@@ -342,7 +344,7 @@ const StoryTheaterContent: React.FC<Props> = ({ onSwitchCompanion, onClose }) =>
     />;
 
     if (view === 'vectors' && activeEntry) return <StoryVectorMemoryPanel entry={activeEntry} onBack={() => setView('session')} />;
-    if (view === 'archives' && activeEntry) return <StoryArchivePanel entry={activeEntry} masks={masks} onBack={() => setView('session')} onUpdated={next => {setActiveEntry(next);setEntries(current => current.map(item => item.id === next.id ? next : item));}} />;
+    if (view === 'archives' && activeEntry) return <StoryArchivePanel entry={activeEntry} initialFailure={lastExtraction?.id === activeEntry.id ? lastExtraction.error : undefined} clearFailure={() => setLastExtraction(null)} masks={masks} onBack={() => setView('session')} onUpdated={next => {setActiveEntry(next);setEntries(current => current.map(item => item.id === next.id ? next : item));}} />;
 
     if ((view === 'session' || view === 'review') && activeEntry) {
         const preset = presets.find(item => item.id === activeEntry.presetId) || BUILTIN_NIGHT_SCREENING_PRESET;

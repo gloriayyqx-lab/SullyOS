@@ -27,9 +27,9 @@ describe('the memory extraction error shown in the status bar', () => {
     });
     afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
-    const storyExtract = (items: unknown[]) => {
+    const storyExtract = (items: unknown[] | string) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
-            choices: [{ message: { content: JSON.stringify(items) }, finish_reason: 'stop' }],
+            choices: [{ message: { content: typeof items === 'string' ? items : JSON.stringify(items) }, finish_reason: 'stop' }],
         }), { headers: { 'Content-Type': 'application/json' } }));
         return extractMemoriesFromBuffer(messages, 'c', '测试角色', config, '', '用户', [], [], undefined, true);
     };
@@ -37,6 +37,16 @@ describe('the memory extraction error shown in the status bar', () => {
     it('distinguishes an explicit unknown scene from an empty response', async () => {
         expect(await storyExtract([{noKnownEvents: true}])).toMatchObject({noKnownEvents:true, memories:[]});
         expect(await storyExtract([])).not.toHaveProperty('noKnownEvents');
+    });
+
+    it('repairs a complete event box locally without a second request', async () => {
+        const result = await storyExtract('[{"content":"我听到"好"","room":"living_room","evidence":"private chat text",},]');
+        expect(result.memories[0].content).toContain('我听到"好"');
+        expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('still checks evidence after local repair', async () => {
+        await expect(storyExtract('[{"content":"我听说了","room":"living_room","evidence":"invented",}]')).rejects.toThrow('知情原文');
     });
 
     it('rejects invented evidence in character memories', async () => {

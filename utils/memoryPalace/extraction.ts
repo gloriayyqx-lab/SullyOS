@@ -9,6 +9,7 @@ import type { Message } from '../../types';
 import type { MemoryEntity, MemoryNode, MemoryRoom } from './types';
 import type { LightLLMConfig } from './pipeline';
 import { extractContent, safeFetchJson } from '../safeApi';
+import { parseStoryMemoryCompletion } from './storyMemoryArray';
 import { parseCompleteExternalMemoryReply } from './externalMemory';
 import { isOutputLimitReason, readFinishReason } from '../outputLimit';
 import { resolvePresetName } from '../apiCallLog';
@@ -455,6 +456,7 @@ function extractionFailureReport(
     // Response previews can contain the prompt or private memory. Only expose known, safe reasons.
     const message = error instanceof Error ? error.message : '';
     if (message.startsWith('记忆提取输出被截断')) details.push('模型输出被截断');
+    else if (message.startsWith('事件盒回复：')) details.push(message);
     else if (message.startsWith('记忆提取未返回有效 JSON') || message.startsWith('API返回了无效JSON') || error instanceof SyntaxError) details.push('回复格式不是有效的 JSON');
     else if (message.startsWith('API返回了HTML')) details.push('接口返回了 HTML 页面');
     else if (message.startsWith('API返回了空响应') || message.startsWith('API流式响应未返回有效数据')) details.push('响应正文为空');
@@ -562,6 +564,7 @@ content 保留原消息的相对时间措辞，不要自行添加日期括号。
 ## 输出格式
 
 严格 JSON 数组，不要 markdown 包裹：
+${storyRecipient ? "字符串中的英文双引号、反斜杠和换行必须按 JSON 规则转义，末项后不加逗号。evidence 解码后须与原文一致。只输出完整数组。" : ""}
 [
   {
     ${storyRecipient ? '"evidence": "摘要中的知情依据原句",\n    ' : ''}"content": "${fictionalDates ? '故事中发生的事件...' : '我视角的记忆...'}",
@@ -613,13 +616,12 @@ ${storyRecipient ? '' : fictionalDates ? '如果原文只有操作指令、没�
 
         responseInfo.bodyRead = true;
         const reply = fictionalDates ? extractContent(data) : data.choices?.[0]?.message?.content || '';
-        if (isOutputLimitReason(readFinishReason(data))) {
+        if (!storyRecipient && isOutputLimitReason(readFinishReason(data))) {
             throw new Error('记忆提取输出被截断，请降低每批原文数量后重试');
         }
-        if (fictionalDates && data.choices?.[0]?.finish_reason === 'content_filter') throw new Error('剧情记忆提取被上游拦截');
-        const parsed = fictionalDates || storyRecipient ? parseCompleteExternalMemoryReply(reply) : safeParseJsonArray(reply);
+        if (!storyRecipient && fictionalDates && data.choices?.[0]?.finish_reason === 'content_filter') throw new Error('剧情记忆提取被上游拦截');
+        const parsed = storyRecipient ? parseStoryMemoryCompletion(data) : fictionalDates ? parseCompleteExternalMemoryReply(reply) : safeParseJsonArray(reply);
         if (storyRecipient) {
-            if (data.choices?.[0]?.finish_reason === 'content_filter') throw new Error('剧情记忆提取被上游拦截');
             if (parsed.length === 1 && parsed[0]?.noKnownEvents === true && Object.keys(parsed[0]).length === 1) {
                 return { noKnownEvents: true, memories: [], crossTimeLinks: [], eventBoxHints: [], unpinIds: [], corrections: [] };
             }
@@ -635,7 +637,7 @@ ${storyRecipient ? '' : fictionalDates ? '如果原文只有操作指令、没�
             throw new Error('模型返回了缺少事件正文或 room 的条目，本批未归档');
         }
 
-        if (parsed.length === 0 && !/^\s*(?:```(?:json)?\s*)?\[\s*\]\s*(?:```)?\s*$/i.test(reply)) {
+        if (!storyRecipient && parsed.length === 0 && !/^\s*(?:```(?:json)?\s*)?\[\s*\]\s*(?:```)?\s*$/i.test(reply)) {
             throw new Error('记忆提取未返回有效 JSON，原文保留，请重试');
         }
 
