@@ -24,6 +24,19 @@ beforeEach(async()=>{
  vi.mocked(getEmbeddings).mockResolvedValue([new Float32Array([1,0])]);
 });
 describe('story box → character memory',()=>{
+ it('rejects manual and automatic character-memory writes from a branch',async()=>{
+  entry.branch={rootId:entry.id,parentId:entry.id,name:'回到高中',forkFloor:0};
+  entry.autoShareStoryMemory=true;entry.archives[0].autoShareRecipientId=char.id;
+  await DB.saveStoryTheater(entry);
+  await expect(call()).rejects.toThrow('分支剧情与角色记忆隔离');
+  expect(extractMemoriesFromBuffer).not.toHaveBeenCalled();
+  expect(await MemoryNodeDB.getById(node().id)).toBeUndefined();
+  expect(pendingAutomaticStoryBoxes(entry)).toEqual([]);
+  const result=await shareAutomaticStoryBoxes({entry,userName:'用户',identityName:'小雨',llm,embedding});
+  expect(result.completed).toBe(0);
+  expect(extractMemoriesFromBuffer).not.toHaveBeenCalled();
+  expect((await DB.getCharacter(char.id))!.memories).toHaveLength(1);
+ });
  it('automatically converts only a queued dated event, uses its fictional day and retries via receipt',async()=>{
   entry.autoShareStoryMemory=true;entry.archives[0].autoShareRecipientId=char.id;
   entry.archives[0].reviewItems=[{id:'dated',content:'归家',storyDate:'2024-03-04'},{id:'unknown',content:'未定日期',storyDate:''}];
