@@ -61,6 +61,7 @@ export async function commitStoryMemoryConversion(snapshot:StoryTheaterEntry,arc
     const fresh=storyRead.result as StoryTheaterEntry|undefined,character=charRead.result as CharacterProfile|undefined;
     const source=fresh && storySummaryBoxes(fresh.archives).find(box=>box.id===archive.id);
     if(!fresh||!source||!character||!fresh.characterIds.includes(char.id))throw new Error('剧情、事件盒或接收角色已变更，请重新打开后再试');
+    if(fresh.branch)throw new Error('分支剧情与角色记忆隔离，不能转化为角色记忆');
     if(source.memoryConversions?.[char.id])throw new Error('这个事件盒已经转化给该角色，无需重复操作');
     if(automatic&&(autoShareRecipient(fresh)!==char.id||source.autoShareRecipientId!==char.id||storyDateKey(source.storyDate)!==date))throw new Error('自动写入设置或剧情日期已变更');
     if(sourceKey(fresh,source)!==sourceKey(snapshot,archive)||!!character.memoryPalaceEnabled!==palace)throw new Error('来源或角色记忆设置已变更，本次未保存，请重试');
@@ -102,6 +103,7 @@ export async function convertStoryArchiveToMemory(options:{
   const [stories,char]=await Promise.all([DB.getStoryTheaters(),DB.getCharacter(charId)]);
   const entry=stories.find(e=>e.id===entryId),archive=entry && storySummaryBoxes(entry.archives).find(box=>box.id===archiveId);
   if(!entry||!archive||!char||!entry.characterIds.includes(charId))throw new Error('找不到剧情事件盒或接收角色');
+  if(entry.branch)throw new Error('分支剧情与角色记忆隔离，不能转化为角色记忆');
   if(archive.memoryConversions?.[charId])return {entry,receipt:archive.memoryConversions[charId],alreadyConverted:true};
   if(options.automatic&&(autoShareRecipient(entry)!==charId||archive.autoShareRecipientId!==charId||storyDateKey(archive.storyDate)!==date))throw new Error('自动写入设置或剧情日期已变更');
   const messages=storyArchiveExtractionMessages(archive,charId,date);
@@ -135,12 +137,14 @@ export async function convertStoryArchiveToMemory(options:{
 
 /** Only explicitly queued, dated boxes. Source receipts make partial failures retryable. */
 export function pendingAutomaticStoryBoxes(entry:StoryTheaterEntry,batchId?:string){
+ if(entry.branch)return [];
  const recipient=autoShareRecipient(entry);
  return recipient?storySummaryBoxes(entry.archives).filter(box=>(!batchId||box.batchId===batchId)&&box.autoShareRecipientId===recipient&&!box.memoryConversions?.[recipient]&&!!storyDateKey(box.storyDate)):[];
 }
 
 export async function shareAutomaticStoryBoxes(options:{entry:StoryTheaterEntry;batchId?:string;userName:string;identityName:string;llm:LightLLMConfig;embedding?:EmbeddingConfig;remote?:RemoteVectorConfig;onProgress?:(text:string)=>void}){
  let entry=options.entry,completed=0;
+ if(entry.branch)return {entry,completed};
  const charId=autoShareRecipient(entry),boxes=pendingAutomaticStoryBoxes(entry,options.batchId);
  if(!charId||!boxes.length)return {entry,completed};
  let release:(()=>void)|undefined;
